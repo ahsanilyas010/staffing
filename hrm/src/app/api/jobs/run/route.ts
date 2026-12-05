@@ -13,6 +13,7 @@ import { sendWhatsApp } from '@/lib/providers/whatsapp'
 import { sendEmail } from '@/lib/providers/email'
 import { t, type Lang } from '@/lib/copy'
 import { logActivity } from '@/lib/activity'
+import { safeEqual } from '@/lib/security'
 
 export const maxDuration = 60
 
@@ -125,8 +126,11 @@ async function processQueueJob(supabase: ReturnType<typeof createServiceClient>,
 }
 
 export async function POST(request: NextRequest) {
-  const auth = request.headers.get('authorization')
-  if (auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  // Fail closed: with no CRON_SECRET configured nobody can run the jobs.
+  // (Before, an unset secret made the expected header "Bearer undefined".)
+  const secret = process.env.CRON_SECRET
+  const auth = request.headers.get('authorization') ?? ''
+  if (!secret || !safeEqual(auth, `Bearer ${secret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 

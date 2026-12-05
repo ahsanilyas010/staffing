@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { logActivity } from '@/lib/activity'
+import { readVerifiedTwilioForm } from '@/lib/providers/twilioWebhook'
 
 // Twilio posts application/x-www-form-urlencoded for inbound SMS
 export async function POST(request: NextRequest) {
-  const form = await request.formData()
-  const from = (form.get('From') as string | null)?.replace('whatsapp:', '') ?? ''
-  const body = ((form.get('Body') as string | null) ?? '').trim().toUpperCase()
+  // Only Twilio may call this. Refuses everything while TWILIO_AUTH_TOKEN is unset.
+  const form = await readVerifiedTwilioForm(request)
+  if (!form) return new NextResponse('Forbidden', { status: 403 })
+
+  const from = (form.From ?? '').replace('whatsapp:', '')
+  const body = (form.Body ?? '').trim().toUpperCase()
 
   const supabase = createServiceClient()
 
