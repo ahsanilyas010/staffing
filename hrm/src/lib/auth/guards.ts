@@ -18,7 +18,7 @@ const ALLOWED: Record<HrLevel, HrRole[]> = {
 
 type Denied = { ok: false; response: NextResponse }
 type HrAllowed = { ok: true; supabase: SupabaseClient; user: User; role: HrRole }
-type ClientAllowed = { ok: true; supabase: SupabaseClient; user: User; clientId: string }
+type ClientAllowed = { ok: true; supabase: SupabaseClient; user: User; clientIds: string[] }
 
 function deny(status: 401 | 403, error: string): Denied {
   return { ok: false, response: NextResponse.json({ error }, { status }) }
@@ -47,19 +47,16 @@ export async function requireHrAccess(level: HrLevel): Promise<HrAllowed | Denie
   return { ok: true, supabase, user, role }
 }
 
-// For API routes that only a client portal user may call. The caller still has
-// to check that the record being changed belongs to `clientId`.
+// For API routes that only a client portal user may call. Returns every client
+// the login belongs to. The caller still has to check that the record being
+// changed belongs to one of `clientIds`.
 export async function requireClientUser(): Promise<ClientAllowed | Denied> {
   const { supabase, user } = await signedInUser()
   if (!user) return deny(401, 'Unauthorized')
 
-  const { data: clientUser } = await supabase
-    .from('client_users')
-    .select('client_id')
-    .eq('auth_user_id', user.id)
-    .limit(1)
-    .maybeSingle()
-  if (!clientUser?.client_id) return deny(403, 'Forbidden')
+  const { data: memberships } = await supabase.from('client_users').select('client_id').eq('auth_user_id', user.id)
+  const clientIds = (memberships ?? []).map((m) => m.client_id as string).filter(Boolean)
+  if (clientIds.length === 0) return deny(403, 'Forbidden')
 
-  return { ok: true, supabase, user, clientId: clientUser.client_id as string }
+  return { ok: true, supabase, user, clientIds }
 }

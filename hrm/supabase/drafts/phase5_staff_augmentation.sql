@@ -53,7 +53,10 @@ $$;
 
 create or replace function public.client_id_for_current_user() returns uuid
   language sql stable security definer set search_path = public as $$
-  select client_id from public.client_users where auth_user_id = auth.uid() limit 1;
+  -- A login mapped to more than one client is NOT supported by the policies
+  -- below: they use this one client only. Ordered so the choice is stable.
+  select client_id from public.client_users where auth_user_id = auth.uid()
+  order by created_at, id limit 1;
 $$;
 
 drop policy if exists "client_read_own" on public.client_users;

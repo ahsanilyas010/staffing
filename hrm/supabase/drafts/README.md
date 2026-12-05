@@ -40,6 +40,10 @@ cover.
   update a submitted candidate or a timesheet limit which rows they can change
   but not which columns. Before the client portal goes live, move those
   updates behind a function or a column-limited grant.
+- `phase5_staff_augmentation.sql`: a login that belongs to more than one
+  client sees only its first client's data, because the policies use
+  `client_id_for_current_user()`. Give each client contact one login per
+  client until that is changed.
 - `phase4_offers_onboarding.sql` needs two private storage buckets, `offers`
   and `onboarding`, which no file creates.
 - `phase3_scheduling.sql` seeds 14 days of slots once. Nothing tops them up.

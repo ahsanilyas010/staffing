@@ -1,35 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServerClient, type CookieOptions } from '@supabase/ssr'
-import { cookies } from 'next/headers'
+import { requireHrAccess } from '@/lib/auth/guards'
 import { logActivity } from '@/lib/activity'
 
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
-  const cookieStore = cookies()
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll: () => cookieStore.getAll(),
-        setAll: (cookiesToSet: { name: string; value: string; options: CookieOptions }[]) => {
-          try {
-            cookiesToSet.forEach(({ name, value, options }) => cookieStore.set(name, value, options))
-          } catch {}
-        },
-      },
-    }
-  )
-
-  const {
-    data: { session },
-  } = await supabase.auth.getSession()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const access = await requireHrAccess('write')
+  if (!access.ok) return access.response
+  const { supabase, user } = access
 
   const { scorecard, decision, overall_score } = await request.json()
 
   const { error } = await supabase
     .from('interviews')
-    .update({ scorecard, decision, overall_score, interviewer_id: session.user.id })
+    .update({ scorecard, decision, overall_score, interviewer_id: user.id })
     .eq('id', params.id)
 
   if (error) return NextResponse.json({ error: error.message }, { status: 400 })
@@ -37,7 +19,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
   await logActivity(supabase, {
     entityType: 'interview',
     entityId: params.id,
-    actor: session.user.id,
+    actor: user.id,
     action: 'scorecard_submitted',
     reason: `Decision: ${decision}`,
   })

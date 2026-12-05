@@ -39,7 +39,7 @@ Every file except 002 can be run twice without harm. **Never use `supabase db pu
   select id, email, 'Their Name', 'viewer'
   from auth.users where email = 'person@example.com';
   ```
-  Until that row exists the login can sign in but sees no data. (Before migration 008 a trigger added every new login as `viewer` automatically.)
+  Until that row exists the login is turned away at sign-in with a "not authorized" message. (Before migration 008 a trigger added every new login as `viewer` automatically.)
 - **Roles:**
   - `viewer`: read-only
   - `recruiter` and `hiring_manager`: can move candidates, add notes and manage jobs

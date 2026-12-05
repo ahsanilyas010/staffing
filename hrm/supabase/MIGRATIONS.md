@@ -88,6 +88,9 @@ Checked after the runs:
   recruiter can.
 - A login with no `hr_users` row reads no candidates.
 - `match_candidates()` returns rows to HR users only.
+- A client login reads and approves only its own client's timesheets and
+  candidate submissions, cannot approve the same timesheet twice, and reads no
+  candidates and no HR users.
 - The reconcile script fixed 7 seeded rows, left 3 ambiguous rows alone, and
   changed nothing on a second run.
 
