@@ -7,3 +7,13 @@ out/
 *.log
 *.tsbuildinfo
 next-env.d.ts
+
+# Database and storage backups hold personal data. Keep them outside the
+# repository; these rules are a safety net in case one lands here.
+backups/
+backup/
+*.dump
+*.sql.gz
+*.backup
+supabase/.temp/
+supabase/.branches/

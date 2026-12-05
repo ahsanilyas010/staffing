@@ -1,6 +1,11 @@
 -- ============================================================
--- Phase 3: Interview Scheduling
+-- Phase 3: Interview Scheduling (was migration 009)
 -- interview_slots, self-schedule tokens, kiosk check-in support
+--
+-- DRAFT. NOT APPLIED TO PRODUCTION. Not a migration yet: see drafts/README.md.
+-- When a build step needs this, copy what it needs into a new numbered file
+-- in supabase/migrations/ and rehearse it on a scratch project first.
+-- Needs migrations 009_phase1_hiring_foundation.sql (entities) first.
 -- Idempotent — safe to re-run
 -- ============================================================
 
@@ -18,11 +23,15 @@ create table if not exists public.interview_slots (
 );
 
 alter table public.interview_slots enable row level security;
+drop policy if exists "hr_read_slots" on public.interview_slots;
 create policy "hr_read_slots" on public.interview_slots for select to authenticated using (is_hr_user());
+drop policy if exists "hr_write_slots" on public.interview_slots;
 create policy "hr_write_slots" on public.interview_slots for all to authenticated
   using (hr_can_write()) with check (hr_can_write());
 
--- Public/anon needs to read open slots to self-schedule
+-- Public/anon needs to read open slots to self-schedule. This is deliberate:
+-- it exposes slot times and the interviewer id, nothing about candidates.
+drop policy if exists "anon_read_open_slots" on public.interview_slots;
 create policy "anon_read_open_slots" on public.interview_slots for select to anon
   using (blocked = false and booked < capacity);
 
@@ -34,16 +43,23 @@ declare
   d date;
   slot_start timestamptz;
   e_id uuid;
+  m int;
 begin
   select id into e_id from public.entities where slug = 'staffing';
   for d in select generate_series(current_date, current_date + interval '14 days', interval '1 day')::date loop
     if extract(dow from d) != 0 then -- skip Sunday
       for h in 13..16 loop
-        for m in array[0,15,30,45] loop
+        -- was "for m in array[...]", a syntax error: this file could never have run
+        foreach m in array array[0,15,30,45] loop
           slot_start := (d::text || ' ' || h || ':' || m || ':00')::timestamp at time zone 'Asia/Karachi';
+          -- The table has no unique constraint, so "on conflict do nothing"
+          -- never skipped anything and a re-run doubled every slot.
           insert into public.interview_slots (entity_id, starts_at, ends_at, capacity)
-          values (e_id, slot_start, slot_start + interval '15 minutes', 2)
-          on conflict do nothing;
+          select e_id, slot_start, slot_start + interval '15 minutes', 2
+          where not exists (
+            select 1 from public.interview_slots s
+            where s.starts_at = slot_start and s.entity_id is not distinct from e_id
+          );
         end loop;
       end loop;
     end if;

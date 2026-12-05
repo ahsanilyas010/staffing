@@ -11,6 +11,8 @@
 
 ---
 
+> **Status on 2026-12-05:** production has migrations 001 to 007 only. `supabase/MIGRATIONS.md` is the record of what is applied and the rules for applying the rest. Read it before running anything below.
+
 Open your Supabase project → **SQL Editor** and run, in order:
 
 1. `supabase/migrations/001_hrm_schema.sql` — core HRM tables (candidates extension, jobs, applications, interviews, pipeline_stages, hr_users, notes, tags, email_templates)
@@ -22,17 +24,22 @@ Open your Supabase project → **SQL Editor** and run, in order:
 7. `005_client_requirements.sql` — creates `client_requirements`, where the website's **Hire Talent** popup saves employer leads. Anon can insert only; the trigger validates and blocks an identical resubmission within 10 minutes; viewers are read-only.
 8. `006_client_requirement_notes.sql` — internal HR notes on client requirements, shown on the **Client Requirements** detail page.
 9. `007_candidate_department_source_site.sql` — lets the **Careers** form on www.assorted.group (repo `assortedgroup`) register candidates with the same rules as the staffing form. Adds `candidates.department` and `candidates.source_site`. **Run it before deploying either website:** both forms send these columns.
-10. `008_phase1_hiring_foundation.sql` — entities, extended jobs/applications/interviews, 3 new pipeline stages, activity_log, application_stage_history, outbound_messages, jobs_queue, candidate_embeddings (pgvector), seeded job templates for every Assorted Group entity. Reuses the `is_hr_user()`/`hr_can_write()`/`is_hr_admin()` helpers from migration 003.
-11. `009_phase3_scheduling.sql` — interview_slots + booking sync trigger
-12. `010_phase4_offers_onboarding.sql` — offers, onboarding_items, employees
-13. `011_phase5_staff_augmentation.sql` — clients, client_users, requisitions, placements, timesheets, requisition_candidates. Adds `converted_client_id` to the existing `client_requirements` table (from migration 005) rather than recreating it.
-14. `012_phase5_bench_search.sql` — `match_candidates()` pgvector RPC for semantic bench search
-15. Run `checks/000_inspect.sql` at any time to see policies, triggers, the bucket and counts (read-only).
+10. `008_signup_no_auto_hr_user.sql` — a new login no longer becomes an HR user automatically. HR access is given by adding the `hr_users` row yourself (see "Managing HR users and roles" below).
+11. `009_phase1_hiring_foundation.sql` — **not applied to production yet; follow "Before 009" in `supabase/MIGRATIONS.md` first.** Entities, extended jobs/applications/interviews, 3 new pipeline stages (12 in one order), activity_log, application_stage_history, outbound_messages, jobs_queue, and job templates for every Assorted Group entity, created paused. Reuses the `is_hr_user()`/`hr_can_write()`/`is_hr_admin()` helpers from migration 003.
+12. Run `checks/000_inspect.sql` at any time to see policies, triggers, the bucket and counts (read-only).
 
-Each migration is idempotent — safe to re-run.
+The files in `supabase/drafts/` (scheduling, offers and onboarding, staff augmentation, bench search) are **not migrations** and are not applied. The features that need them are marked "needs a draft" under Daily Operations. See `supabase/drafts/README.md`.
+
+Every file except 002 can be run twice without harm. **Never use `supabase db push` on production**: see rule 3 in `supabase/MIGRATIONS.md`.
 
 ### Managing HR users and roles
-- **Add a person:** Authentication → Users → **Add user** or **Invite user**. The `on_auth_user_created` trigger creates their `hr_users` row automatically as `viewer`. `ahsanilyas35@gmail.com` and `nehalksyed3@gmail.com` get `admin`.
+- **Add a person:** Authentication → Users → **Add user** or **Invite user**. Then give them HR access yourself, choosing the role:
+  ```sql
+  insert into public.hr_users (id, email, full_name, role)
+  select id, email, 'Their Name', 'viewer'
+  from auth.users where email = 'person@example.com';
+  ```
+  Until that row exists the login can sign in but sees no data. (Before migration 008 a trigger added every new login as `viewer` automatically.)
 - **Roles:**
   - `viewer`: read-only
   - `recruiter` and `hiring_manager`: can move candidates, add notes and manage jobs
@@ -40,37 +47,16 @@ Each migration is idempotent — safe to re-run.
   - `admin`: everything, plus managing stages, users and deleting candidates
 - **Change a role:** `update public.hr_users set role = 'recruiter' where email = '…';`
 - **Remove access:** `delete from public.hr_users where email = '…';` They keep their login but see no data. To remove the login too, delete the user under Authentication.
-- Because every new auth user gets an `hr_users` row, public sign-up **must stay disabled** (step 6 above).
+- Public sign-up **must stay disabled** (step 6 above). The HR app has no self-registration, and a login nobody invited should not exist.
 
 ### Website form → HRM
 `index.html` (Register Your Profile, and the Hire Talent popup) uploads the CV to `cvs`, then inserts into `candidates` / `client_requirements` using the public anon key. The database triggers `candidates_before_insert` and `client_requirements_before_insert` force `status`, `source`, `stage_id` and other server-owned fields. A client can't place itself elsewhere in the pipeline.
 
 ---
 
-## Step 2 — Supabase Edge Functions
+## Step 2 — Supabase Edge Functions (removed)
 
-Two Edge Functions live in `supabase/functions/`:
-
-- `trigger-ai-interview` — dispatches a Vapi screening call for a due application, respecting calling hours (10:00–20:00 PKT, Mon–Sat)
-- `vapi-webhook` — receives Vapi's `end-of-call-report`, verifies the HMAC signature, stores the transcript, and enqueues scoring
-
-Deploy them:
-
-```bash
-npm i -g supabase
-supabase login
-supabase link --project-ref YOUR_PROJECT_REF
-
-supabase functions deploy trigger-ai-interview
-supabase functions deploy vapi-webhook
-
-supabase secrets set VAPI_API_KEY=your_key
-supabase secrets set VAPI_PHONE_NUMBER_ID=your_phone_number_id
-supabase secrets set VAPI_ASSISTANT_ID=your_assistant_id
-supabase secrets set VAPI_WEBHOOK_SECRET=your_webhook_secret
-```
-
-**Note:** the same logic also exists as Next.js route handlers (`/api/webhooks/vapi`, dispatch via `/api/jobs/run`) so the system works even without deploying the Edge Functions — pick whichever webhook URL you register with Vapi.
+There are none. Two Edge Functions used to sit in `supabase/functions/` but were never deployed, and the same logic runs as Next.js routes: `/api/webhooks/vapi` receives the end-of-call report and `/api/jobs/run` dispatches calls. One implementation is kept so there is one place to fix.
 
 ---
 
@@ -78,11 +64,9 @@ supabase secrets set VAPI_WEBHOOK_SECRET=your_webhook_secret
 
 1. Create a Vapi.ai account
 2. Import your Twilio phone number as a Vapi phone number
-3. Create one multilingual Assistant. The opening line should offer the candidate a choice of Urdu or English and continue in their choice — the actual per-call system prompt is built dynamically per job from `jobs.screening_questions` (see `hrm/src/lib/jobs/screeningDispatch.ts` and the Edge Function).
+3. Create one multilingual Assistant. The opening line should offer the candidate a choice of Urdu or English and continue in their choice — the actual per-call system prompt is built dynamically per job from `jobs.screening_questions` (see `hrm/src/lib/jobs/screeningDispatch.ts`).
 4. Recommended stack inside Vapi: Deepgram nova-2 (STT), ElevenLabs multilingual v2 (TTS), GPT-4o-mini or Claude Haiku (in-call reasoning). Retell AI is the fallback if Urdu quality is poor.
-5. Set the webhook URL to either:
-   - `https://YOUR_PROJECT.supabase.co/functions/v1/vapi-webhook`, or
-   - `https://hrm.assorted.group/api/webhooks/vapi`
+5. Set the webhook URL to `https://hrm.assorted.group/api/webhooks/vapi`
 
 ---
 
@@ -116,7 +100,7 @@ Visit http://localhost:3000
 ```sql
 insert into public.hr_users (id, email, full_name, role)
 select id, email, 'HR Manager', 'admin'
-from auth.users where email = 'hr@assorted.group';
+from auth.users where email = 'person@example.com';
 ```
 
 ---
@@ -126,7 +110,7 @@ from auth.users where email = 'hr@assorted.group';
 1. Import the `hrm/` root directory as a Vercel project
 2. Set all environment variables from `.env.local.example` in Vercel project settings
 3. Set custom domain: `hrm.assorted.group`
-4. Vercel Cron is already configured in `vercel.json` — it hits `/api/jobs/run` once daily (09:00 UTC) to dispatch screening calls, send queued messages, and process the background job queue. **Vercel's Hobby plan only allows daily cron schedules** — if you're on Hobby, this is as frequent as it can run. To dispatch calls and messages closer to real time (e.g. every 5 minutes, as the original spec intends), either upgrade the Vercel project to Pro and tighten the schedule in `vercel.json`, or call `POST /api/jobs/run` from an external scheduler (e.g. a GitHub Actions cron, cron-job.org, or another always-on server) with `Authorization: Bearer $CRON_SECRET`. Make sure `CRON_SECRET` is set either way — the route rejects any request without a matching header.
+4. Vercel Cron is already configured in `vercel.json` — it hits `/api/jobs/run` once daily (09:00 UTC) to dispatch screening calls, send queued messages, and process the background job queue. **Vercel's Hobby plan only allows daily cron schedules** — if you're on Hobby, this is as frequent as it can run. To dispatch calls and messages closer to real time (e.g. every 5 minutes, as the original spec intends), either upgrade the Vercel project to Pro and tighten the schedule in `vercel.json`, or call `POST /api/jobs/run` from an external scheduler (e.g. a GitHub Actions cron, cron-job.org, or another always-on server) with `Authorization: Bearer $CRON_SECRET`. **`CRON_SECRET` must be set in the Vercel project.** While it is not set, the route refuses every request, including the daily cron, so nothing is dispatched.
 5. Deploy
 
 ---
@@ -141,15 +125,18 @@ See `.env.local.example` for the full list. Highlights:
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API (keep secret — server-side only) |
 | `ANTHROPIC_API_KEY` | console.anthropic.com |
 | `VAPI_API_KEY` / `VAPI_PHONE_NUMBER_ID` / `VAPI_ASSISTANT_ID` / `VAPI_WEBHOOK_SECRET` | Vapi.ai dashboard |
-| `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_SMS_FROM` / `TWILIO_WHATSAPP_FROM` | Twilio console |
+| `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_SMS_FROM` / `TWILIO_WHATSAPP_FROM` | Twilio console. `TWILIO_AUTH_TOKEN` also verifies incoming Twilio webhooks, which are refused until it is set |
 | `RESEND_API_KEY` / `EMAIL_FROM` | resend.com |
 | `GOOGLE_CALENDAR_*` | Google Cloud Console OAuth credentials |
-| `CRON_SECRET` | Any random string — must match what Vercel Cron sends |
+| `CRON_SECRET` | A long random string you generate. `/api/jobs/run` refuses every request until it is set |
+| `APP_BASE_URL` | The public address of this app, for example `https://hrm.assorted.group`. Used in links and to verify Twilio webhook signatures |
 | `VOICE_DAILY_BUDGET_USD` / `SCREENING_DAILY_CAP` | Guardrails on the screening dispatcher |
 
 ---
 
 ## Daily Operations
+
+> Sections marked **needs 009** or **needs a draft** describe features whose tables are not in production yet. See `supabase/MIGRATIONS.md`.
 
 ### Candidate intake
 - Public website form (`index.html`) still inserts directly into `candidates`
@@ -157,28 +144,28 @@ See `.env.local.example` for the full list. Highlights:
 - Bulk CSV import: **Candidates → Import CSV** in the dashboard
 - Referral links: append `?ref=EMP123` to any apply link
 
-### AI voice screening
+### AI voice screening (needs 009)
 - Runs automatically via Vercel Cron (daily on Hobby, or more frequently if upgraded to Pro / an external scheduler is wired up — see Step 7) — no manual trigger needed
 - Calls happen 10:00–20:00 PKT, Monday to Saturday, up to `SCREENING_DAILY_CAP` per day
 - Transcripts, scores, and stage moves happen automatically after each call
 
 ### Moving a candidate through the pipeline
 - Pipeline board → drag card to new stage, or Candidate Profile → change stage dropdown
-- Every stage change is logged to `application_stage_history` and `activity_log`
+- After migration 009, every stage change is logged to `application_stage_history` and `activity_log`
 
-### Scheduling (Phase 3)
+### Scheduling (Phase 3, needs a draft)
 - Shortlisted candidates get a self-schedule link (`/schedule/[application_id]`) — booking a slot auto-confirms via WhatsApp and queues T-24h/T-2h SMS reminders
 - Front-desk kiosk: open `/checkin` on a tablet — candidates check in with their phone number
 - No-shows are swept automatically: first miss offers a reschedule link, second miss auto-rejects
-- **Interview Slots** page shows upcoming availability (15-min slots, 13:00–17:00 PKT, Mon–Sat, seeded 14 days out by migration 004 — re-run the seed block in that migration periodically, or extend it, to keep slots available)
+- **Interview Slots** page shows upcoming availability (15-min slots, 13:00–17:00 PKT, Mon–Sat, seeded 14 days out by `supabase/drafts/phase3_scheduling.sql`; nothing tops them up yet)
 
-### Offers and onboarding (Phase 4)
+### Offers and onboarding (Phase 4, needs a draft)
 - From a candidate's application, send an offer via `POST /api/applications/[id]/offer` with `{ salary_pkr, start_date, probation_days }` — generates a PDF, uploads it to the private `offers` storage bucket, and sends the candidate a WhatsApp link to `/offer/[token]` (72h expiry, 48h reminder)
 - Accepting an offer seeds `onboarding_items` from the job's `onboarding_checklist` and sends the candidate to `/onboard/[application_id]` — uploads go to the private `onboarding` bucket, contract signing uses an in-browser canvas signature pad
 - Completing all required items automatically creates the `employees` row and advances the pipeline to Hired (or Placed, for client jobs)
 - **Storage buckets required**: create `offers` and `onboarding` as private buckets in Supabase Storage (alongside the existing `cvs` bucket)
 
-### Staff augmentation (Phase 5)
+### Staff augmentation (Phase 5, needs a draft)
 - **Clients** page: create a client directly, or convert a `client_requirements` lead (captured via the public "request staffing" intake — wire a form to insert into that table, or add rows via SQL/dashboard) with one click — this also creates a job and an open requisition
 - **Requisitions** page: create a requisition against a client + job, then "Find matches" runs the semantic bench-search match engine (pgvector cosine similarity over `candidate_embeddings`) and lets you submit a shortlist to the client in one click
 - **Client Portal** (`/client/login`, separate from the HR `/login`): client contacts sign in with a Supabase Auth account mapped via `client_users`, see submitted candidates (name/role/skills only — no phone/email, enforced by the `client_candidate_view` view), approve/reject/request-interview, and approve weekly timesheets. To onboard a client contact: invite them via Supabase Auth same as an HR user, then `insert into public.client_users (auth_user_id, client_id, full_name, email) values (...)`
@@ -187,7 +174,7 @@ See `.env.local.example` for the full list. Highlights:
 - **Timesheets**: generated automatically every Monday for active placements (cron, see Phase 2/3 cadence notes), worker fills hours at `/timesheet/[token]`, client approves in the portal, HR exports approved timesheets as CSV from the Timesheets page for invoicing
 - Requires an embeddings provider — set `EMBEDDINGS_API_KEY` (OpenAI-compatible; defaults to OpenAI `text-embedding-3-small`, 1536 dimensions to match the `candidate_embeddings` schema)
 
-### Reporting and retention (Phase 6)
+### Reporting and retention (Phase 6, needs 009 and the drafts)
 - **Reports** page: pipeline funnel, AI voice screening metrics (answer rate, avg duration, cost per screening, auto-reject rate, HR override rate), source performance, interview no-show rate, and staff-aug metrics (open requisitions, average ageing, time-to-fill, employee retention)
 - **Settings → Providers** page: read-only check of which provider env vars are set, without exposing values
 - Retention cron (runs once daily): archives rejected applications older than 12 months (skips bench candidates), and clears call recording URLs older than 6 months
