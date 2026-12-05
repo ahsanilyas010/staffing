@@ -79,21 +79,16 @@ staffing/
     │   │   └── supabase/{client,server,service}.ts
     │   └── middleware.ts               ← auth guard, differentiates HR vs client vs public routes
     └── supabase/
+        ├── MIGRATIONS.md                       ← which files are applied to production, and the
+        │                                           rules for applying the rest. Read this first.
         ├── migrations/
-        │   ├── 001_hrm_schema.sql              ← core HRM tables
-        │   ├── 002_import_candidates.sql       ← imports 206 legacy candidates
-        │   ├── 003_phase1_hiring_foundation.sql ← entities, extended jobs/applications/
-        │   │                                       interviews, activity_log, outbound_messages,
-        │   │                                       jobs_queue, candidate_embeddings, job templates
-        │   ├── 004_phase3_scheduling.sql       ← interview_slots + booking sync trigger
-        │   ├── 005_phase4_offers_onboarding.sql ← offers, onboarding_items, employees
-        │   ├── 006_phase5_staff_augmentation.sql ← clients, client_users, requisitions,
-        │   │                                        placements, timesheets, requisition_candidates
-        │   └── 007_phase5_bench_search.sql     ← match_candidates() pgvector RPC
-        └── functions/                          ← Deno edge functions (trigger-ai-interview,
-                                                    vapi-webhook) — equivalent Next.js route
-                                                    handlers also exist; either can be registered
-                                                    with Vapi
+        │   ├── 001 … 007                       ← applied to production
+        │   ├── 008_signup_no_auto_hr_user.sql  ← not applied yet; apply next
+        │   └── 009_phase1_hiring_foundation.sql ← not applied yet; hiring module tables
+        ├── drafts/                             ← scheduling, offers/onboarding, staff augmentation,
+        │                                           bench search. Never applied. Not migrations.
+        ├── oneoff/                             ← one-time data fixes, each with its own guard
+        └── checks/                             ← read-only inspection queries
 ```
 
 ---
@@ -219,7 +214,7 @@ Two separate auth flows, same Supabase Auth backend:
 ## Pending Manual Steps (requires browser/dashboard access)
 
 ### 1. Run Supabase Migrations (in order)
-SQL Editor → project `wqgjzeussogxoetispzq`, run 001 through 007 in `hrm/supabase/migrations/`.
+001 to 007 are applied (checked 2026-12-05). What to apply next, and the rules for doing it, are in `hrm/supabase/MIGRATIONS.md`. Do not work down the folder by number.
 
 ### 2. Create Storage Buckets
 Supabase → Storage → create **private** buckets: `offers`, `onboarding` (in addition to the existing `cvs` bucket).

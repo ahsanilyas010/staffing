@@ -17,6 +17,7 @@ export default function OnboardingChecklist({ token }: { token: string }) {
   const [job, setJob] = useState<{ title: string; entities?: { name: string } } | null>(null)
   const [loading, setLoading] = useState(true)
   const [activeSignature, setActiveSignature] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   async function refresh() {
     const res = await fetch(`/api/onboard/${token}`)
@@ -31,12 +32,30 @@ export default function OnboardingChecklist({ token }: { token: string }) {
     refresh()
   }, [token])
 
-  async function uploadFile(itemKey: string, file: File) {
+  // Sends one checklist step and shows the server's reason if it is refused.
+  async function submitStep(init: RequestInit) {
+    setError(null)
+    try {
+      const res = await fetch(`/api/onboard/${token}/upload`, { method: 'POST', ...init })
+      if (!res.ok) {
+        const data = await res.json().catch(() => null)
+        setError(data?.error ?? 'That did not go through. Please try again.')
+      }
+    } catch {
+      setError('That did not go through. Please check your connection and try again.')
+    }
+    refresh()
+  }
+
+  function uploadFile(itemKey: string, file: File) {
     const form = new FormData()
     form.append('item_key', itemKey)
     form.append('file', file)
-    await fetch(`/api/onboard/${token}/upload`, { method: 'POST', body: form })
-    refresh()
+    return submitStep({ body: form })
+  }
+
+  function sendJson(body: Record<string, unknown>) {
+    return submitStep({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   }
 
   const allDone = items.length > 0 && items.filter((i) => i.required).every((i) => i.status === 'submitted' || i.status === 'approved')
@@ -61,6 +80,14 @@ export default function OnboardingChecklist({ token }: { token: string }) {
       <h1 className="text-xl font-bold text-slate-900 mt-1">Welcome, {candidate?.first_name}!</h1>
       <p className="text-slate-500 text-sm mt-1">Complete the steps below to finish onboarding for {job?.title}.</p>
 
+      <p className="text-slate-400 text-xs mt-1">Documents: PDF, JPG or PNG, up to 4 MB each.</p>
+
+      {error && (
+        <p role="alert" className="mt-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+          {error}
+        </p>
+      )}
+
       <div className="mt-6 space-y-3">
         {items.map((item) => (
           <div key={item.id} className="border border-slate-200 rounded-lg p-4">
@@ -77,18 +104,11 @@ export default function OnboardingChecklist({ token }: { token: string }) {
               <div className="mt-3">
                 {item.item_key === 'signed_contract' ? (
                   <SignaturePad
-                    onSign={async (dataUrl) => {
-                      await fetch(`/api/onboard/${token}/upload`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ item_key: item.item_key, signature_data_url: dataUrl }),
-                      })
-                      refresh()
-                    }}
+                    onSign={(dataUrl) => sendJson({ item_key: item.item_key, signature_data_url: dataUrl })}
                   />
                 ) : item.item_key === 'induction_video' || item.item_key === 'policy_ack' ? (
                   <button
-                    onClick={() => uploadFile(item.item_key, new File(['ack'], 'ack.txt'))}
+                    onClick={() => sendJson({ item_key: item.item_key, acknowledged: true })}
                     className="text-xs font-medium bg-orange-50 text-orange-700 px-3 py-1.5 rounded-lg"
                   >
                     Mark as complete
@@ -96,6 +116,7 @@ export default function OnboardingChecklist({ token }: { token: string }) {
                 ) : (
                   <input
                     type="file"
+                    accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                     onChange={(e) => {
                       const file = e.target.files?.[0]
                       if (file) uploadFile(item.item_key, file)
