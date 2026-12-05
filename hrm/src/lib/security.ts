@@ -19,3 +19,20 @@ export function escapeHtml(value: unknown): string {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
 }
+
+// Turn a plain-text message into safe HTML for an email body: escape it, then
+// keep its line breaks. Use this when the same text is also sent by SMS.
+export function textToHtml(text: unknown): string {
+  return escapeHtml(text).replace(/\r?\n/g, '<br>')
+}
+
+// Only http(s) links may be placed in an href. Anything else (for example a
+// "javascript:" address from a mistyped APP_BASE_URL) becomes '#'.
+export function safeHttpUrl(url: string): string {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : '#'
+  } catch {
+    return '#'
+  }
+}

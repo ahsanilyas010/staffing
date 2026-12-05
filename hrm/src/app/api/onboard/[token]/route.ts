@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
+import { isUuid } from '@/lib/uploads'
 
 // token === application id
 export async function GET(request: NextRequest, { params }: { params: { token: string } }) {
+  if (!isUuid(params.token)) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+
   const supabase = createServiceClient()
 
   const { data: application } = await supabase

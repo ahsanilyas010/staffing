@@ -1,23 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServerClient, type CookieOptions } from '@supabase/ssr'
-import { cookies } from 'next/headers'
+import { requireHrAccess } from '@/lib/auth/guards'
 import { sendEmail } from '@/lib/providers/email'
 import { logActivity } from '@/lib/activity'
+import { escapeHtml, safeHttpUrl } from '@/lib/security'
 
+// Every value below comes from the database (a candidate's name, a job title)
+// and is escaped before it is placed in the HTML.
 function scheduleEmailHtml(params: { candidateName: string; roleTitle: string; entityName: string; link: string }) {
+  const entityName = escapeHtml(params.entityName)
+  const candidateName = escapeHtml(params.candidateName)
+  const roleTitle = escapeHtml(params.roleTitle)
+  const link = escapeHtml(safeHttpUrl(params.link))
   return `
 <div style="font-family: -apple-system, Helvetica, Arial, sans-serif; max-width: 480px; margin: 0 auto; color: #1e293b;">
   <p style="color: #f97316; font-size: 12px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; margin-bottom: 4px;">
-    ${params.entityName}
+    ${entityName}
   </p>
   <h1 style="font-size: 20px; margin: 0 0 16px;">Schedule your interview</h1>
-  <p style="font-size: 14px; line-height: 1.6;">Hi ${params.candidateName},</p>
+  <p style="font-size: 14px; line-height: 1.6;">Hi ${candidateName},</p>
   <p style="font-size: 14px; line-height: 1.6;">
-    Thanks for your interest in the <strong>${params.roleTitle}</strong> position. Please pick a time that
+    Thanks for your interest in the <strong>${roleTitle}</strong> position. Please pick a time that
     works for you using the link below — it only takes a minute.
   </p>
   <p style="margin: 28px 0;">
-    <a href="${params.link}"
+    <a href="${link}"
        style="background: #f97316; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px;
               padding: 12px 24px; border-radius: 8px; display: inline-block;">
       Schedule my interview
@@ -25,33 +31,16 @@ function scheduleEmailHtml(params: { candidateName: string; roleTitle: string; e
   </p>
   <p style="font-size: 12px; color: #94a3b8; line-height: 1.6;">
     If the button doesn't work, copy and paste this link into your browser:<br>
-    <a href="${params.link}" style="color: #94a3b8;">${params.link}</a>
+    <a href="${link}" style="color: #94a3b8;">${link}</a>
   </p>
-  <p style="font-size: 13px; color: #64748b; margin-top: 24px;">— ${params.entityName} Hiring Team</p>
+  <p style="font-size: 13px; color: #64748b; margin-top: 24px;">— ${entityName} Hiring Team</p>
 </div>`
 }
 
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
-  const cookieStore = cookies()
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll: () => cookieStore.getAll(),
-        setAll: (cookiesToSet: { name: string; value: string; options: CookieOptions }[]) => {
-          try {
-            cookiesToSet.forEach(({ name, value, options }) => cookieStore.set(name, value, options))
-          } catch {}
-        },
-      },
-    }
-  )
-
-  const {
-    data: { session },
-  } = await supabase.auth.getSession()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const access = await requireHrAccess('write')
+  if (!access.ok) return access.response
+  const { supabase, user } = access
 
   const { data: application } = await supabase
     .from('applications')
@@ -102,7 +91,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
   await logActivity(supabase, {
     entityType: 'application',
     entityId: application.id,
-    actor: session.user.id,
+    actor: user.id,
     action: 'schedule_email_sent',
     reason: `Sent to ${candidate.email}`,
   })
