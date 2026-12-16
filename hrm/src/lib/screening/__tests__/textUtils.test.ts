@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import { normalizePhone } from '@/lib/phone'
+import {
+  findDuplicateCandidates,
+  isSafeCvStoragePath,
+  stripCvPii,
+  verifyEvidenceQuote,
+} from '@/lib/screening/textUtils'
+
+describe('stripCvPii', () => {
+  it('strips personal identifiers while keeping roles, dates, and city context', () => {
+    const raw = `
+      Zainab Tariq
+      Email: zainab.test@example.com | Phone: +92 300-1112233
+      LinkedIn: https://www.linkedin.com/in/zainab-test
+      CNIC: 61101-1234567-2
+      Address: House # 14, Street # 5, Sector F-10, Islamabad
+      EXPERIENCE
+      Telesales Executive — Acme BPO, Islamabad (2021 - 2024)
+      Handled 80+ outbound US calls daily and exceeded sales targets by 25%.
+    `
+    const stripped = stripCvPii(raw, {
+      first_name: 'Zainab',
+      last_name: 'Tariq',
+      email: 'zainab.test@example.com',
+      phone: '+92 300-1112233',
+    })
+
+    expect(stripped).not.toContain('Zainab')
+    expect(stripped).not.toContain('Tariq')
+    expect(stripped).not.toContain('zainab.test@example.com')
+    expect(stripped).not.toContain('300-1112233')
+    expect(stripped).not.toContain('61101-1234567-2')
+    expect(stripped).not.toContain('House # 14')
+    expect(stripped).not.toContain('linkedin.com')
+    // Non-PII hiring context preserved
+    expect(stripped).toContain('Telesales Executive')
+    expect(stripped).toContain('2021 - 2024')
+    expect(stripped).toContain('outbound US calls')
+  })
+})
+
+describe('verifyEvidenceQuote', () => {
+  it('matches verbatim quotes even across PDF line-wraps, hyphens, and curly quotes', () => {
+    const pdfText = `
+      Senior Customer Support\nRepresentative — handled high-volume
+      communi-\ncation for UK clients using “Zendesk” and Salesforce.
+    `
+    expect(verifyEvidenceQuote('Senior Customer Support Representative', pdfText)).toBe(true)
+    expect(verifyEvidenceQuote('handled high volume communication for UK clients', pdfText)).toBe(true)
+    expect(verifyEvidenceQuote('using "Zendesk" and Salesforce', pdfText)).toBe(true)
+    expect(verifyEvidenceQuote('Managed 50 outbound agents in Dubai', pdfText)).toBe(false)
+    expect(verifyEvidenceQuote('ok', pdfText)).toBe(false)
+  })
+})
+
+describe('normalizePhone (PR #9 shared helper, invented sample numbers)', () => {
+  it('normalizes messy Pakistan and international phone formats to E.164', () => {
+    expect(normalizePhone('3001112222')).toBe('+923001112222')
+    expect(normalizePhone('03001112222')).toBe('+923001112222')
+    expect(normalizePhone('923001112222')).toBe('+923001112222')
+    expect(normalizePhone('+92 300-111-2222')).toBe('+923001112222')
+    expect(normalizePhone('0092 300 1112222')).toBe('+923001112222')
+    expect(normalizePhone('9203001112222')).toBe('+923001112222')
+    expect(normalizePhone('+44 7700 900123')).toBe('+447700900123')
+    expect(normalizePhone('12345')).toBeNull()
+    expect(normalizePhone('')).toBeNull()
+  })
+})
+
+describe('findDuplicateCandidates', () => {
+  it('flags candidates sharing email OR normalized/generated phone_e164 without auto-merging', () => {
+    const flags = findDuplicateCandidates([
+      { id: 'c1', email: 'test.one@example.com', phone: '03001112222', phone_e164: '+923001112222' },
+      { id: 'c2', email: 'other@example.com', phone: '+92 300-1112222', phone_e164: null }, // falls back to normalizePhone
+      { id: 'c3', email: 'TEST.ONE@example.com', phone: '03119998888', phone_e164: '+923119998888' },
+      { id: 'c4', email: 'unique@example.com', phone: '03215556666', phone_e164: '+923215556666' },
+    ])
+
+    expect(flags.get('c1')?.reasons.sort()).toEqual(['email', 'phone'])
+    expect(flags.get('c1')?.siblingIds.sort()).toEqual(['c2', 'c3'])
+    expect(flags.get('c2')?.reasons).toEqual(['phone'])
+    expect(flags.get('c3')?.reasons).toEqual(['email'])
+    expect(flags.has('c4')).toBe(false)
+  })
+})
+
+describe('isSafeCvStoragePath', () => {
+  it('accepts safe CV filenames and rejects traversal or invalid extensions', () => {
+    expect(isSafeCvStoragePath('1789647796000_0123456789abcdef0123456789abcdef.pdf')).toBe(true)
+    expect(isSafeCvStoragePath('resume.docx')).toBe(true)
+    expect(isSafeCvStoragePath('../secret.pdf')).toBe(false)
+    expect(isSafeCvStoragePath('/abs/path.pdf')).toBe(false)
+    expect(isSafeCvStoragePath('malware.exe')).toBe(false)
+    expect(isSafeCvStoragePath(null)).toBe(false)
+  })
+})
