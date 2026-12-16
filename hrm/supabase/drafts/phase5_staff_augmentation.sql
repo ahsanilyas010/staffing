@@ -1,6 +1,12 @@
 -- ============================================================
--- Phase 5: Staff Augmentation
+-- Phase 5: Staff Augmentation (was migration 011)
 -- clients, client_users, requisitions, placements, timesheets
+--
+-- DRAFT. NOT APPLIED TO PRODUCTION. Not a migration yet: see drafts/README.md.
+-- When a build step needs this, copy what it needs into a new numbered file
+-- in supabase/migrations/ and rehearse it on a scratch project first.
+-- Needs migrations 008_signup_no_auto_hr_user.sql (so that a client login
+-- does not become an HR viewer) and 009_phase1_hiring_foundation.sql first.
 -- Idempotent — safe to re-run
 -- ============================================================
 
@@ -17,13 +23,16 @@ create table if not exists public.clients (
 );
 
 alter table public.clients enable row level security;
-create policy "hr_all_clients" on public.clients for all to authenticated
-  using (is_hr_user()) with check (hr_can_write());
 
 -- Now that clients exists, wire up the FK left nullable in migration 003
-alter table public.jobs
-  add constraint jobs_client_id_fkey foreign key (client_id) references public.clients(id)
-  on delete set null;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'jobs_client_id_fkey') then
+    alter table public.jobs
+      add constraint jobs_client_id_fkey foreign key (client_id) references public.clients(id)
+      on delete set null;
+  end if;
+end $$;
 
 create table if not exists public.client_users (
   id            uuid primary key default gen_random_uuid(),
@@ -44,11 +53,13 @@ $$;
 
 create or replace function public.client_id_for_current_user() returns uuid
   language sql stable security definer set search_path = public as $$
-  select client_id from public.client_users where auth_user_id = auth.uid() limit 1;
+  -- A login mapped to more than one client is NOT supported by the policies
+  -- below: they use this one client only. Ordered so the choice is stable.
+  select client_id from public.client_users where auth_user_id = auth.uid()
+  order by created_at, id limit 1;
 $$;
 
-create policy "hr_all_client_users" on public.client_users for all to authenticated
-  using (is_hr_user()) with check (hr_can_write());
+drop policy if exists "client_read_own" on public.client_users;
 create policy "client_read_own" on public.client_users for select to authenticated
   using (auth_user_id = auth.uid());
 
@@ -67,8 +78,7 @@ create table if not exists public.requisitions (
 );
 
 alter table public.requisitions enable row level security;
-create policy "hr_all_requisitions" on public.requisitions for all to authenticated
-  using (is_hr_user()) with check (hr_can_write());
+drop policy if exists "client_read_own_requisitions" on public.requisitions;
 create policy "client_read_own_requisitions" on public.requisitions for select to authenticated
   using (is_client_user() and client_id = client_id_for_current_user());
 
@@ -86,8 +96,7 @@ create table if not exists public.placements (
 );
 
 alter table public.placements enable row level security;
-create policy "hr_all_placements" on public.placements for all to authenticated
-  using (is_hr_user()) with check (hr_can_write());
+drop policy if exists "client_read_own_placements" on public.placements;
 create policy "client_read_own_placements" on public.placements for select to authenticated
   using (
     is_client_user() and requisition_id in (
@@ -110,8 +119,7 @@ create table if not exists public.timesheets (
 );
 
 alter table public.timesheets enable row level security;
-create policy "hr_all_timesheets" on public.timesheets for all to authenticated
-  using (is_hr_user()) with check (hr_can_write());
+drop policy if exists "client_read_own_timesheets" on public.timesheets;
 create policy "client_read_own_timesheets" on public.timesheets for select to authenticated
   using (
     is_client_user() and placement_id in (
@@ -120,6 +128,7 @@ create policy "client_read_own_timesheets" on public.timesheets for select to au
       where r.client_id = client_id_for_current_user()
     )
   );
+drop policy if exists "client_approve_own_timesheets" on public.timesheets;
 create policy "client_approve_own_timesheets" on public.timesheets for update to authenticated
   using (
     is_client_user() and placement_id in (
@@ -127,8 +136,14 @@ create policy "client_approve_own_timesheets" on public.timesheets for update to
       join public.requisitions r on r.id = p.requisition_id
       where r.client_id = client_id_for_current_user()
     )
+  )
+  with check (
+    is_client_user() and placement_id in (
+      select p.id from public.placements p
+      join public.requisitions r on r.id = p.requisition_id
+      where r.client_id = client_id_for_current_user()
+    )
   );
-create policy "service_all_timesheets" on public.timesheets for all using (true) with check (true);
 
 -- Bench flag: auto-set true when AI recommends shortlist but no open job matched
 -- (application-level logic sets this; this index supports the /bench search)
@@ -153,20 +168,57 @@ create table if not exists public.requisition_candidates (
 );
 
 alter table public.requisition_candidates enable row level security;
-create policy "hr_all_requisition_candidates" on public.requisition_candidates for all to authenticated
-  using (is_hr_user()) with check (hr_can_write());
+drop policy if exists "client_read_own_requisition_candidates" on public.requisition_candidates;
 create policy "client_read_own_requisition_candidates" on public.requisition_candidates for select to authenticated
   using (
     is_client_user() and requisition_id in (
       select id from public.requisitions where client_id = client_id_for_current_user()
     )
   );
+drop policy if exists "client_respond_requisition_candidates" on public.requisition_candidates;
 create policy "client_respond_requisition_candidates" on public.requisition_candidates for update to authenticated
   using (
     is_client_user() and requisition_id in (
       select id from public.requisitions where client_id = client_id_for_current_user()
     )
+  )
+  with check (
+    is_client_user() and requisition_id in (
+      select id from public.requisitions where client_id = client_id_for_current_user()
+    )
   );
+
+-- Every HR user reads; viewers cannot write. Same four-policy pattern as
+-- migration 003. A single "for all" policy with using (is_hr_user()) let a
+-- viewer delete rows, because DELETE only checks the USING clause.
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['clients','client_users','requisitions','placements',
+                           'timesheets','requisition_candidates']
+  loop
+    execute format('drop policy if exists %I on public.%I', 'hr_all_' || t, t);
+    execute format('drop policy if exists %I on public.%I', 'service_all_' || t, t);
+    execute format('drop policy if exists %I on public.%I', 'hr_read_' || t, t);
+    execute format('drop policy if exists %I on public.%I', 'hr_insert_' || t, t);
+    execute format('drop policy if exists %I on public.%I', 'hr_update_' || t, t);
+    execute format('drop policy if exists %I on public.%I', 'hr_delete_' || t, t);
+    execute format('create policy %I on public.%I for select to authenticated using (public.is_hr_user())',
+                   'hr_read_' || t, t);
+    execute format('create policy %I on public.%I for insert to authenticated with check (public.hr_can_write())',
+                   'hr_insert_' || t, t);
+    execute format('create policy %I on public.%I for update to authenticated using (public.hr_can_write()) with check (public.hr_can_write())',
+                   'hr_update_' || t, t);
+    execute format('create policy %I on public.%I for delete to authenticated using (public.hr_can_write())',
+                   'hr_delete_' || t, t);
+  end loop;
+end $$;
+
+-- KNOWN GAP, to close before this is applied: the two client update policies
+-- above limit WHICH rows a client may change, not WHICH columns. A client
+-- calling the database directly could change a timesheet's hours. Add a
+-- before-update trigger that lets a client change only the status fields.
 
 -- Client-safe candidate view: name, summary, scores — no phone/email/CV path
 create or replace view public.client_candidate_view

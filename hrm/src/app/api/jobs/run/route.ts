@@ -13,6 +13,7 @@ import { sendWhatsApp } from '@/lib/providers/whatsapp'
 import { sendEmail } from '@/lib/providers/email'
 import { t, type Lang } from '@/lib/copy'
 import { logActivity } from '@/lib/activity'
+import { safeEqual, textToHtml } from '@/lib/security'
 
 export const maxDuration = 60
 
@@ -103,7 +104,9 @@ async function processQueueJob(supabase: ReturnType<typeof createServiceClient>,
           const r = await sendWhatsApp(candidate.phone, text)
           providerId = r.sid
         } else if (message.channel === 'email') {
-          const r = await sendEmail({ to: candidate.email, subject: message.payload?.subject ?? 'Assorted Group', html: text })
+          // `text` is plain text built from stored values. Escape it for the HTML
+          // body. SMS and WhatsApp above send it as plain text, unescaped.
+          const r = await sendEmail({ to: candidate.email, subject: message.payload?.subject ?? 'Assorted Group', html: textToHtml(text) })
           providerId = r.id
         }
         await supabase
@@ -125,8 +128,11 @@ async function processQueueJob(supabase: ReturnType<typeof createServiceClient>,
 }
 
 export async function POST(request: NextRequest) {
-  const auth = request.headers.get('authorization')
-  if (auth !== `Bearer ${process.env.CRON_SECRET}`) {
+  // Fail closed: with no CRON_SECRET configured nobody can run the jobs.
+  // (Before, an unset secret made the expected header "Bearer undefined".)
+  const secret = process.env.CRON_SECRET
+  const auth = request.headers.get('authorization') ?? ''
+  if (!secret || !safeEqual(auth, `Bearer ${secret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 

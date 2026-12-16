@@ -1,12 +1,24 @@
 -- ============================================================
--- Phase 1: Hiring Module Foundation
+-- 009 (was 008): Hiring Module Foundation
 -- Adds entities, extends jobs/applications/interviews,
 -- adds 3 pipeline stages, activity_log, application_stage_history,
--- outbound_messages, jobs_queue, candidate_embeddings
+-- outbound_messages, jobs_queue
+--
+-- NOT YET APPLIED TO PRODUCTION (see supabase/MIGRATIONS.md).
+-- Rehearse on a scratch project restored from a backup first.
 --
 -- Depends on migration 003_website_intake_and_security.sql, which
 -- defines is_hr_user() / hr_can_write() / is_hr_admin() — run that
 -- first. Do not redefine those functions here.
+--
+-- Changed on 2026-12-05, before it was ever applied:
+--   * stage numbers no longer collide (two stages shared 4 and 8)
+--   * the open "service_all_*" policies are gone; the service role
+--     bypasses row level security and needs no policy
+--   * viewers can no longer insert messages, history or activity rows
+--   * seeded job templates start as 'paused', not 'open'
+--   * candidate_embeddings moved to drafts/phase5_bench_search.sql
+--   * every policy is dropped before it is created, so a re-run works
 -- Idempotent — safe to re-run
 -- ============================================================
 
@@ -22,7 +34,9 @@ create table if not exists public.entities (
 );
 
 alter table public.entities enable row level security;
+drop policy if exists "hr_read_entities" on public.entities;
 create policy "hr_read_entities" on public.entities for select to authenticated using (is_hr_user());
+drop policy if exists "admin_write_entities" on public.entities;
 create policy "admin_write_entities" on public.entities for all to authenticated
   using (is_hr_admin()) with check (is_hr_admin());
 
@@ -49,20 +63,32 @@ alter table public.pipeline_stages
     'hired','placed','rejected'
   ));
 
-insert into public.pipeline_stages (name, order_index, color, stage_type) values
+-- Add each new stage only if no stage of that type exists yet.
+-- (pipeline_stages has no unique constraint, so "on conflict do nothing"
+-- never skipped anything and a re-run duplicated the stages.)
+insert into public.pipeline_stages (name, order_index, color, stage_type)
+select v.name, v.order_index, v.color, v.stage_type
+from (values
   ('Interview Scheduled', 4,  '#818cf8', 'interview_scheduled'),
-  ('Onboarding',          8,  '#2dd4bf', 'onboarding'),
-  ('Placed',              10, '#a3e635', 'placed')
-on conflict do nothing;
+  ('Onboarding',          9,  '#2dd4bf', 'onboarding'),
+  ('Placed',              11, '#a3e635', 'placed')
+) as v(name, order_index, color, stage_type)
+where not exists (
+  select 1 from public.pipeline_stages p where p.stage_type = v.stage_type
+);
 
--- Fix order_index for existing stages that would now collide
-update public.pipeline_stages set order_index = order_index + 1
-  where order_index >= 4
-    and stage_type in ('hr_interview','technical','final_interview','offer','hired','rejected')
-    and not exists (
-      select 1 from public.pipeline_stages p2
-      where p2.stage_type = 'interview_scheduled'
-    );
+-- Renumber every stage by its type so no two stages share a position.
+-- The old "+1" renumbering never ran: it checked for a stage that the
+-- insert above had just created.
+update public.pipeline_stages p
+set order_index = o.pos
+from (values
+  ('applied', 1), ('cv_review', 2), ('ai_interview', 3), ('interview_scheduled', 4),
+  ('hr_interview', 5), ('technical', 6), ('final_interview', 7), ('offer', 8),
+  ('onboarding', 9), ('hired', 10), ('placed', 11), ('rejected', 12)
+) as o(stage_type, pos)
+where p.stage_type = o.stage_type
+  and p.order_index is distinct from o.pos;
 
 -- ────────────────────────────────────────────────────────────
 -- EXTEND jobs table
@@ -86,7 +112,7 @@ alter table public.jobs
 
 -- Backfill slugs for existing rows that have none
 update public.jobs
-  set slug = lower(regexp_replace(title, '[^a-z0-9]+', '-', 'g')) || '-' || substr(id::text,1,8)
+  set slug = regexp_replace(lower(title), '[^a-z0-9]+', '-', 'g') || '-' || substr(id::text,1,8)
   where slug is null;
 
 -- ────────────────────────────────────────────────────────────
@@ -160,10 +186,12 @@ create table if not exists public.application_stage_history (
 );
 
 alter table public.application_stage_history enable row level security;
+drop policy if exists "hr_read_stage_history" on public.application_stage_history;
 create policy "hr_read_stage_history" on public.application_stage_history
   for select to authenticated using (is_hr_user());
+drop policy if exists "hr_insert_stage_history" on public.application_stage_history;
 create policy "hr_insert_stage_history" on public.application_stage_history
-  for insert to authenticated with check (is_hr_user());
+  for insert to authenticated with check (hr_can_write());
 
 -- Trigger: auto-log stage changes on applications
 create or replace function public.log_stage_change()
@@ -198,10 +226,12 @@ create table if not exists public.activity_log (
 );
 
 alter table public.activity_log enable row level security;
+drop policy if exists "hr_read_activity" on public.activity_log;
 create policy "hr_read_activity" on public.activity_log
   for select to authenticated using (is_hr_user());
+drop policy if exists "hr_insert_activity" on public.activity_log;
 create policy "hr_insert_activity" on public.activity_log
-  for insert to authenticated with check (is_hr_user());
+  for insert to authenticated with check (hr_can_write());
 
 create index if not exists activity_log_entity
   on public.activity_log(entity_type, entity_id, created_at desc);
@@ -225,10 +255,17 @@ create table if not exists public.outbound_messages (
 );
 
 alter table public.outbound_messages enable row level security;
+drop policy if exists "hr_read_messages" on public.outbound_messages;
 create policy "hr_read_messages" on public.outbound_messages
   for select to authenticated using (is_hr_user());
-create policy "service_all_messages" on public.outbound_messages
-  for all using (true) with check (true);
+-- HR routes queue messages with the signed-in user's session.
+drop policy if exists "hr_insert_messages" on public.outbound_messages;
+create policy "hr_insert_messages" on public.outbound_messages
+  for insert to authenticated with check (hr_can_write());
+-- No "service_all_messages" policy: it had no TO clause, so it applied to the
+-- public and let anyone read and write this table. The service role bypasses
+-- row level security without any policy.
+drop policy if exists "service_all_messages" on public.outbound_messages;
 
 create index if not exists outbound_messages_dispatch
   on public.outbound_messages(status, scheduled_for)
@@ -251,33 +288,19 @@ create table if not exists public.jobs_queue (
 );
 
 alter table public.jobs_queue enable row level security;
-create policy "service_all_jobs_queue" on public.jobs_queue
-  for all using (true) with check (true);
+-- No policies on purpose: only the service role (which bypasses row level
+-- security) reads and writes the queue. The old "service_all_jobs_queue"
+-- policy opened the table to the public.
+drop policy if exists "service_all_jobs_queue" on public.jobs_queue;
 
 create index if not exists jobs_queue_pending
   on public.jobs_queue(run_at)
   where status = 'pending';
 
 -- ────────────────────────────────────────────────────────────
--- CANDIDATE EMBEDDINGS (pgvector — enable extension first)
--- ────────────────────────────────────────────────────────────
-create extension if not exists vector;
-
-create table if not exists public.candidate_embeddings (
-  id           uuid primary key default gen_random_uuid(),
-  candidate_id uuid not null unique references public.candidates(id) on delete cascade,
-  embedding    vector(1536),
-  updated_at   timestamptz default now()
-);
-
-alter table public.candidate_embeddings enable row level security;
-create policy "hr_read_embeddings" on public.candidate_embeddings
-  for select to authenticated using (is_hr_user());
-create policy "service_write_embeddings" on public.candidate_embeddings
-  for all using (true) with check (true);
-
--- ────────────────────────────────────────────────────────────
 -- SEED: job templates for every entity role
+-- Seeded as 'paused' so that applying this file does not publish 13 open
+-- roles on the public apply page. HR opens a role when it is really hiring.
 -- ────────────────────────────────────────────────────────────
 do $$
 declare
@@ -298,28 +321,28 @@ begin
   ) values
   -- ABPO
   ('Customer Service Representative', 'abpo-csr', e_abpo, 'Operations', 'Islamabad', 'permanent', 'PKR',
-   'onsite', 'rotating', 10, 'open',
+   'onsite', 'rotating', 10, 'paused',
    array['communication','customer handling','computer basics'],
    '[{"q":"How many years of customer service experience do you have?"},{"q":"Are you comfortable working rotational shifts including nights?"},{"q":"What is your typing speed in words per minute?"}]',
    '[{"field":"available_for_nights","op":"eq","value":false,"action":"reject"}]',
    '{"cv_floor":0,"fit_threshold":60,"salary_cap_pkr":60000}'
   ),
   ('Telesales Agent', 'abpo-telesales', e_abpo, 'Sales', 'Islamabad', 'permanent', 'PKR',
-   'onsite', 'day', 15, 'open',
+   'onsite', 'day', 15, 'paused',
    array['sales','persuasion','communication'],
    '[{"q":"Have you done telesales or telemarketing before?"},{"q":"Describe your best sales achievement."},{"q":"Are you comfortable with a base plus commission structure?"}]',
    '[]',
    '{"cv_floor":0,"fit_threshold":60,"salary_cap_pkr":55000}'
   ),
   ('Team Lead', 'abpo-team-lead', e_abpo, 'Operations', 'Islamabad', 'permanent', 'PKR',
-   'onsite', 'day', 3, 'open',
+   'onsite', 'day', 3, 'paused',
    array['leadership','reporting','conflict resolution','call center'],
    '[{"q":"How many agents have you managed?"},{"q":"How do you handle an underperforming team member?"}]',
    '[]',
    '{"cv_floor":30,"fit_threshold":70,"salary_cap_pkr":90000}'
   ),
   ('QA Analyst', 'abpo-qa', e_abpo, 'Quality', 'Islamabad', 'permanent', 'PKR',
-   'onsite', 'day', 2, 'open',
+   'onsite', 'day', 2, 'paused',
    array['quality assurance','call monitoring','excel'],
    '[{"q":"What QA frameworks or tools have you used?"},{"q":"How do you calibrate scores across evaluators?"}]',
    '[]',
@@ -327,21 +350,21 @@ begin
   ),
   -- APT
   ('Order Booker', 'apt-order-booker', e_apt, 'Sales', 'Islamabad', 'permanent', 'PKR',
-   'onsite', 'day', 5, 'open',
+   'onsite', 'day', 5, 'paused',
    array['sales','route management','mobile apps'],
    '[{"q":"Do you own a motorbike?"},{"q":"Which areas of Islamabad or Rawalpindi do you know well?"},{"q":"Have you done order booking or FMCG distribution before?"}]',
    '[{"field":"has_motorbike","op":"eq","value":false,"action":"reject"}]',
    '{"cv_floor":0,"fit_threshold":55,"salary_cap_pkr":50000}'
   ),
   ('Delivery Rider', 'apt-delivery-rider', e_apt, 'Logistics', 'Islamabad', 'permanent', 'PKR',
-   'onsite', 'day', 8, 'open',
+   'onsite', 'day', 8, 'paused',
    array['driving','route knowledge','physical fitness'],
    '[{"q":"Do you have a valid driving license?"},{"q":"Do you own a motorbike?"},{"q":"Are you comfortable with daily deliveries across Islamabad?"}]',
    '[{"field":"has_motorbike","op":"eq","value":false,"action":"reject"},{"field":"has_license","op":"eq","value":false,"action":"reject"}]',
    '{"cv_floor":0,"fit_threshold":50,"salary_cap_pkr":40000}'
   ),
   ('Warehouse Helper', 'apt-warehouse-helper', e_apt, 'Logistics', 'Islamabad', 'permanent', 'PKR',
-   'onsite', 'day', 4, 'open',
+   'onsite', 'day', 4, 'paused',
    array['physical work','inventory','reliability'],
    '[{"q":"Have you worked in a warehouse or store before?"},{"q":"Are you comfortable with physical loading and unloading?"}]',
    '[]',
@@ -349,21 +372,21 @@ begin
   ),
   -- ABLLC
   ('Graphic Designer', 'abllc-designer', e_abllc, 'Creative', 'Islamabad', 'permanent', 'PKR',
-   'onsite', 'day', 2, 'open',
+   'onsite', 'day', 2, 'paused',
    array['adobe photoshop','illustrator','brand design'],
    '[{"q":"What design tools do you use daily?"},{"q":"Share your portfolio link."},{"q":"Describe a brand project you are proud of."}]',
    '[]',
    '{"cv_floor":40,"fit_threshold":72,"salary_cap_pkr":100000}'
   ),
   ('Video Editor', 'abllc-video-editor', e_abllc, 'Creative', 'Islamabad', 'permanent', 'PKR',
-   'onsite', 'day', 2, 'open',
+   'onsite', 'day', 2, 'paused',
    array['premiere pro','after effects','colour grading'],
    '[{"q":"What editing software do you specialize in?"},{"q":"Share a reel or portfolio."},{"q":"What is your fastest turnaround on a 60-second ad?"}]',
    '[]',
    '{"cv_floor":40,"fit_threshold":72,"salary_cap_pkr":100000}'
   ),
   ('Media Buyer', 'abllc-media-buyer', e_abllc, 'Marketing', 'Islamabad', 'permanent', 'PKR',
-   'onsite', 'day', 1, 'open',
+   'onsite', 'day', 1, 'paused',
    array['meta ads','google ads','analytics','budget management'],
    '[{"q":"What monthly ad budget have you managed?"},{"q":"Describe a campaign optimization you are proud of."}]',
    '[]',
@@ -371,7 +394,7 @@ begin
   ),
   -- ACW
   ('Receptionist', 'acw-receptionist', e_acw, 'Operations', 'D-12 Islamabad', 'permanent', 'PKR',
-   'onsite', 'day', 1, 'open',
+   'onsite', 'day', 1, 'paused',
    array['communication','MS Office','professional appearance'],
    '[{"q":"Do you have front-desk or receptionist experience?"},{"q":"Are you comfortable working 9am to 6pm Monday to Saturday?"}]',
    '[]',
@@ -379,14 +402,14 @@ begin
   ),
   -- HandPicked
   ('Packer', 'hp-packer', e_hp, 'Operations', 'Islamabad', 'permanent', 'PKR',
-   'onsite', 'day', 5, 'open',
+   'onsite', 'day', 5, 'paused',
    array['physical work','accuracy','reliability'],
    '[{"q":"Have you worked in packing or fulfilment before?"},{"q":"Are you available 6 days a week?"}]',
    '[]',
    '{"cv_floor":0,"fit_threshold":50,"salary_cap_pkr":35000}'
   ),
   ('Customer Support Agent', 'hp-support', e_hp, 'Support', 'Islamabad', 'permanent', 'PKR',
-   'onsite', 'day', 2, 'open',
+   'onsite', 'day', 2, 'paused',
    array['communication','e-commerce knowledge','typing'],
    '[{"q":"Have you handled online store complaints or returns before?"}]',
    '[]',

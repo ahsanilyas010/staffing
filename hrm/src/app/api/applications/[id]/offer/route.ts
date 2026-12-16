@@ -1,31 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createServerClient, type CookieOptions } from '@supabase/ssr'
-import { cookies } from 'next/headers'
+import { requireHrAccess } from '@/lib/auth/guards'
 import { createServiceClient } from '@/lib/supabase/service'
 import { renderOfferLetterPdf } from '@/lib/pdf/offerLetter'
 import { logActivity } from '@/lib/activity'
 
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
-  const cookieStore = cookies()
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll: () => cookieStore.getAll(),
-        setAll: (cookiesToSet: { name: string; value: string; options: CookieOptions }[]) => {
-          try {
-            cookiesToSet.forEach(({ name, value, options }) => cookieStore.set(name, value, options))
-          } catch {}
-        },
-      },
-    }
-  )
-
-  const {
-    data: { session },
-  } = await supabase.auth.getSession()
-  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  const access = await requireHrAccess('write')
+  if (!access.ok) return access.response
+  const { supabase, user } = access
 
   const { salary_pkr, start_date, probation_days } = await request.json()
 
@@ -74,7 +56,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       status: 'sent',
       sent_at: new Date().toISOString(),
       expires_at: expiresAt.toISOString(),
-      created_by: session.user.id,
+      created_by: user.id,
     })
     .select()
     .single()
@@ -115,7 +97,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
   await logActivity(supabase, {
     entityType: 'offer',
     entityId: offer.id,
-    actor: session.user.id,
+    actor: user.id,
     action: 'offer_sent',
     reason: `PKR ${salary_pkr}, starting ${start_date}`,
   })

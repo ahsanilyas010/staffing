@@ -1,5 +1,11 @@
 -- ============================================================
--- Phase 4: Offers and Onboarding
+-- Phase 4: Offers and Onboarding (was migration 010)
+--
+-- DRAFT. NOT APPLIED TO PRODUCTION. Not a migration yet: see drafts/README.md.
+-- When a build step needs this, copy what it needs into a new numbered file
+-- in supabase/migrations/ and rehearse it on a scratch project first.
+-- Needs migrations 009_phase1_hiring_foundation.sql (entities, jobs columns) first.
+-- Also needs two PRIVATE storage buckets, "offers" and "onboarding".
 -- Idempotent — safe to re-run
 -- ============================================================
 
@@ -21,9 +27,6 @@ create table if not exists public.offers (
 );
 
 alter table public.offers enable row level security;
-create policy "hr_all_offers" on public.offers for all to authenticated
-  using (is_hr_user()) with check (hr_can_write());
-create policy "service_all_offers" on public.offers for all using (true) with check (true);
 
 create index if not exists offers_token on public.offers(token);
 
@@ -40,9 +43,6 @@ create table if not exists public.onboarding_items (
 );
 
 alter table public.onboarding_items enable row level security;
-create policy "hr_all_onboarding_items" on public.onboarding_items for all to authenticated
-  using (is_hr_user()) with check (hr_can_write());
-create policy "service_all_onboarding_items" on public.onboarding_items for all using (true) with check (true);
 
 create table if not exists public.employees (
   id             uuid primary key default gen_random_uuid(),
@@ -57,9 +57,38 @@ create table if not exists public.employees (
 );
 
 alter table public.employees enable row level security;
-create policy "hr_all_employees" on public.employees for all to authenticated
-  using (is_hr_user()) with check (hr_can_write());
-create policy "service_all_employees" on public.employees for all using (true) with check (true);
+
+-- Every HR user reads; viewers cannot write. Same four-policy pattern as
+-- migration 003. A single "for all" policy with using (is_hr_user()) let a
+-- viewer delete rows, because DELETE only checks the USING clause.
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['offers','onboarding_items','employees']
+  loop
+    execute format('drop policy if exists %I on public.%I', 'hr_all_' || t, t);
+    execute format('drop policy if exists %I on public.%I', 'service_all_' || t, t);
+    execute format('drop policy if exists %I on public.%I', 'hr_read_' || t, t);
+    execute format('drop policy if exists %I on public.%I', 'hr_insert_' || t, t);
+    execute format('drop policy if exists %I on public.%I', 'hr_update_' || t, t);
+    execute format('drop policy if exists %I on public.%I', 'hr_delete_' || t, t);
+    execute format('create policy %I on public.%I for select to authenticated using (public.is_hr_user())',
+                   'hr_read_' || t, t);
+    execute format('create policy %I on public.%I for insert to authenticated with check (public.hr_can_write())',
+                   'hr_insert_' || t, t);
+    execute format('create policy %I on public.%I for update to authenticated using (public.hr_can_write()) with check (public.hr_can_write())',
+                   'hr_update_' || t, t);
+    execute format('create policy %I on public.%I for delete to authenticated using (public.hr_can_write())',
+                   'hr_delete_' || t, t);
+  end loop;
+end $$;
+
+-- One employee record per application, so that the onboarding upload route and
+-- a future "Confirm hire" button cannot create the same employee twice.
+create unique index if not exists employees_application_unique
+  on public.employees(application_id)
+  where application_id is not null;
 
 -- Default onboarding checklist applied to jobs that don't have one set yet
 update public.jobs
