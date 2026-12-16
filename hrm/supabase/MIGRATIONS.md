@@ -6,8 +6,9 @@ database disagree, the database is right: check it, then correct this file.
 
 ## Status
 
-Production state as reported from read-only checks on 2026-12-05. It was not
-re-checked from this repository, so confirm before relying on it.
+Production state: 001 to 007 as reported from read-only checks on 2026-12-05;
+008 and the reconcile script as run on 2026-12-16 from the owner's computer
+with the Supabase CLI, after a backup.
 
 | File | Production | Notes |
 |---|---|---|
@@ -18,7 +19,8 @@ re-checked from this repository, so confirm before relying on it.
 | `migrations/005_client_requirements.sql` | Applied | |
 | `migrations/006_client_requirement_notes.sql` | Applied | |
 | `migrations/007_candidate_department_source_site.sql` | Applied | |
-| `migrations/008_signup_no_auto_hr_user.sql` | **Not applied. Apply next.** | A new login no longer becomes an HR viewer automatically. |
+| `migrations/008_signup_no_auto_hr_user.sql` | Applied 2026-12-16 | A new login no longer becomes an HR viewer automatically. Checked after: the function body is only `return new`, the 4 HR users are unchanged. |
+| `oneoff/2026-12_reconcile_stage_drift.sql` | Run 2026-12-16 | Fixed 8 applications (7 on 2026-12-05, one more card was moved since), left 0 for HR. Drift count after: 0. |
 | `migrations/009_phase1_hiring_foundation.sql` | **Not applied. Do not apply yet.** | Hiring module tables. Apply as part of build plan Step 2, after the steps under "Before 009" below. |
 | `migrations/010_phone_e164_and_stage_moves.sql` | **Not applied. Apply before 009.** | Build plan Step 2. Adds `candidates.phone_e164` (filled by Postgres), `move_candidate_stage()` and a trigger that keeps a candidate's stage equal to their application's. Needs only 001 to 007. Changes no existing data. |
 | `drafts/*.sql` | Not applied | Not migrations. See `drafts/README.md`. |
@@ -45,7 +47,29 @@ When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
    `for all using (is_hr_user())` for a table viewers should only read, because
    that also lets a viewer delete. The service role needs no policy.
 
+## Backups and how SQL is run
+
+The 2026-12-16 backup is on the owner's computer in `hrm_backups\2026-12-16\`
+beside the repository folder: `schema.sql`, `data.sql`, `roles.sql`, the `cvs`
+bucket files, the outputs of each step, and the undo files
+(`handle_new_user_before.sql`, `applications_stage_before.csv`,
+`candidates_stage_before.csv`). It holds personal data. Never commit it.
+
+Commands that worked there (Supabase CLI 3.6, Docker running for the dumps):
+
+```
+npx supabase db dump --linked -f schema.sql
+npx supabase db dump --linked --data-only --use-copy -f data.sql
+npx supabase db dump --linked --role-only -f roles.sql
+npx supabase db query --remote=<project-ref> --read-only -f <check.sql>
+npx supabase db query --remote=<project-ref> --yes -f <one-file.sql>
+```
+
+`db query` runs one file and nothing else. It is not `db push`: rule 3 stands.
+
 ## Applying 008
+
+Done on 2026-12-16. Kept for the record.
 
 1. Back up (rule 1).
 2. Run `checks/001_inspect_auth_triggers.sql` and keep the output. It shows the
@@ -63,9 +87,9 @@ When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
 phone handling use it, while 009 still needs a rehearsal on a copy.
 
 1. Back up (rule 1).
-2. Run `oneoff/2026-12_reconcile_stage_drift.sql` first if it has not been run,
-   so the 7 drifted rows are fixed before the trigger starts keeping the two
-   stage columns equal.
+2. The reconcile script must have run first (it did, on 2026-12-16), so no
+   drifted rows exist when the trigger starts keeping the two stage columns
+   equal. `checks/002_data_quality.sql` section 4 should list no rows.
 3. Run `migrations/010_phone_e164_and_stage_moves.sql`.
 4. Run the three queries at the bottom of that file. Expect almost every
    candidate with a phone number to be "usable", and `false` for the last one.
@@ -82,11 +106,12 @@ rows and the duplicate candidates, by id only.
 
 ## Before 009
 
-1. Run `oneoff/2026-12_reconcile_stage_drift.sql`. It copies the pipeline
-   stage from the candidate onto the application for rows that drifted (7 on
-   2026-12-05) and lists any row it left for HR to decide. It refuses to run
-   once 009 is in place, because 009 logs every stage change and the clean-up
-   would be logged as 7 moves made today.
+1. `oneoff/2026-12_reconcile_stage_drift.sql` was run on 2026-12-16. Until
+   010 is applied and the Step 2 code is live, the board can still create new
+   drift, so run `checks/002_data_quality.sql` again just before 009 and
+   re-run the reconcile script if section 4 lists rows. The script refuses to
+   run once 009 is in place, because 009 logs every stage change and the
+   clean-up would be logged as moves made that day.
 2. Rehearse 009 on a copy of production.
 3. Know what 009 changes for staff: three stages are added and all stages are
    renumbered into one order of 12. The 13 job templates it seeds are created

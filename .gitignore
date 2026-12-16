@@ -1,0 +1,16 @@
+# Supabase CLI state (project link, version stamps). Local to each machine.
+supabase/.temp/
+supabase/.branches/
+.temp/
+
+# Backups hold personal data. Keep them outside the repository.
+hrm_backups/
+backups/
+*.dump
+*.sql.gz
+*.backup
+
+# Local environment files
+.env
+.env.local
+.env.*.local
