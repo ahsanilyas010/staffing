@@ -20,6 +20,7 @@ re-checked from this repository, so confirm before relying on it.
 | `migrations/007_candidate_department_source_site.sql` | Applied | |
 | `migrations/008_signup_no_auto_hr_user.sql` | **Not applied. Apply next.** | A new login no longer becomes an HR viewer automatically. |
 | `migrations/009_phase1_hiring_foundation.sql` | **Not applied. Do not apply yet.** | Hiring module tables. Apply as part of build plan Step 2, after the steps under "Before 009" below. |
+| `migrations/010_phone_e164_and_stage_moves.sql` | **Not applied. Apply before 009.** | Build plan Step 2. Adds `candidates.phone_e164` (filled by Postgres), `move_candidate_stage()` and a trigger that keeps a candidate's stage equal to their application's. Needs only 001 to 007. Changes no existing data. |
 | `drafts/*.sql` | Not applied | Not migrations. See `drafts/README.md`. |
 
 When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
@@ -29,7 +30,8 @@ When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
 1. **Back up first.** Take a database backup and a copy of the `cvs` bucket
    before any file is applied. Keep backups outside this repository.
 2. **One file at a time, in number order,** in the Supabase SQL Editor. Read
-   the output before running the next one.
+   the output before running the next one. The one exception to number order:
+   010 is applied before 009 (see "Applying 010").
 3. **Do not run `supabase db push` on production.** Files 001 to 007 were
    applied by hand, so production has no migration history table and the CLI
    has no record that they ran. `db push` runs every file it has no record
@@ -54,6 +56,29 @@ When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
    "Managing HR users and roles" in `SETUP.md`.
 
 008 changes nothing for people who already have access.
+
+## Applying 010
+
+010 does not depend on 009. Apply it first, because the app's stage moves and
+phone handling use it, while 009 still needs a rehearsal on a copy.
+
+1. Back up (rule 1).
+2. Run `oneoff/2026-12_reconcile_stage_drift.sql` first if it has not been run,
+   so the 7 drifted rows are fixed before the trigger starts keeping the two
+   stage columns equal.
+3. Run `migrations/010_phone_e164_and_stage_moves.sql`.
+4. Run the three queries at the bottom of that file. Expect almost every
+   candidate with a phone number to be "usable", and `false` for the last one.
+5. Open the pipeline board, move one candidate to another stage and back.
+
+The app works before and after this file: `src/lib/stages.ts` falls back to
+writing both stage columns itself while `move_candidate_stage()` is missing.
+After 010 the move is one transaction and viewers get a clear refusal.
+
+`candidates.phone_e164` is read-only. To correct a number, edit
+`candidates.phone` and the column follows. A null `phone_e164` means the
+number cannot be dialled or texted. `checks/002_data_quality.sql` lists those
+rows and the duplicate candidates, by id only.
 
 ## Before 009
 
@@ -93,6 +118,22 @@ Checked after the runs:
   candidates and no HR users.
 - The reconcile script fixed 7 seeded rows, left 3 ambiguous rows alone, and
   changed nothing on a second run.
+
+010 was tested the same way on 2026-12-16, on top of 001 to 008, run twice,
+and again with 009 applied before it and after it:
+
+- The SQL phone rule and the TypeScript one (`src/lib/phone.ts`) gave the same
+  answer for 51 test numbers. Of the 206 imported candidates, 199 phone
+  numbers were readable; the other 7 were empty or one digit short.
+- A recruiter's move changes the candidate and the application together. A
+  viewer, a login with no HR row and a visitor are refused, also on the old
+  `advance_candidate_stage()`.
+- A stage written on an application alone is copied to the candidate. A closed
+  application does not override an open one.
+- `phone_e164` follows an edit of `phone`, is null for an unreadable number,
+  and cannot be written directly.
+- The website form still saves a candidate and creates the application.
+- With 009 in place a move writes exactly one stage-history row.
 
 Not covered by that test: the real Supabase `auth` and `storage` schemas, the
 real production data, and anything that depends on the Supabase platform
