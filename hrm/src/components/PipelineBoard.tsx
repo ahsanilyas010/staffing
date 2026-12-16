@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Mic2, Star, Clock } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
+import { moveCandidateStage } from '@/lib/stages'
 import { cn, formatRelative, scoreColor, initials } from '@/lib/utils'
 import type { Candidate, PipelineStage } from '@/lib/supabase/types'
 
@@ -26,15 +27,9 @@ export default function PipelineBoard({ stages, candidates }: Props) {
   async function handleDrop(stageId: string) {
     if (!dragging || dragging === stageId) return
     setOver(null)
-    const supabase = createClient()
-    // RLS blocks updates silently (0 rows), so ask for the row back to detect it
-    const { data, error } = await supabase
-      .from('candidates')
-      .update({ stage_id: stageId, last_activity_at: new Date().toISOString() })
-      .eq('id', dragging)
-      .select('id')
-    if (error || !data?.length) {
-      alert('Could not move this candidate. Your role may be read-only (viewer) — ask an admin for edit access.')
+    const result = await moveCandidateStage(createClient(), dragging, stageId)
+    if (!result.ok) {
+      alert(`Could not move this candidate. ${result.message}`)
     }
     router.refresh()
   }

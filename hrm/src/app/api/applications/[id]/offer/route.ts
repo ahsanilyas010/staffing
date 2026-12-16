@@ -3,6 +3,7 @@ import { requireHrAccess } from '@/lib/auth/guards'
 import { createServiceClient } from '@/lib/supabase/service'
 import { renderOfferLetterPdf } from '@/lib/pdf/offerLetter'
 import { logActivity } from '@/lib/activity'
+import { appBaseUrl } from '@/lib/appUrl'
 
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
   const access = await requireHrAccess('write')
@@ -73,7 +74,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     await supabase.from('applications').update({ stage_id: offerStage.id }).eq('id', params.id)
   }
 
-  const appBase = process.env.APP_BASE_URL ?? 'https://staffing.assorted.group'
+  const appBase = appBaseUrl()
 
   await supabase.from('outbound_messages').insert([
     {

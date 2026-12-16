@@ -1,4 +1,5 @@
 import { SupabaseClient } from '@supabase/supabase-js'
+import { appUrl } from '@/lib/appUrl'
 
 function mondayOf(date: Date): string {
   const d = new Date(date)
@@ -41,7 +42,7 @@ export async function runGenerateTimesheets(supabase: SupabaseClient) {
         template_key: 'onboardingInvite',
         payload: {
           entity: 'Assorted Staffing',
-          link: `${process.env.APP_BASE_URL}/timesheet/${timesheet.token}`,
+          link: appUrl(`/timesheet/${timesheet.token}`),
         },
         scheduled_for: new Date().toISOString(),
       })

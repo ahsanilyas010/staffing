@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { logActivity } from '@/lib/activity'
 import { readVerifiedTwilioForm } from '@/lib/providers/twilioWebhook'
+import { findCandidateIdsByPhone } from '@/lib/candidatesByPhone'
 
 // Twilio posts application/x-www-form-urlencoded for inbound SMS
 export async function POST(request: NextRequest) {
@@ -15,11 +16,12 @@ export async function POST(request: NextRequest) {
   const supabase = createServiceClient()
 
   if (body === 'STOP') {
-    const { data: candidates } = await supabase
-      .from('candidates')
-      .update({ do_not_contact: true })
-      .eq('phone', from)
-      .select('id')
+    // Twilio sends the number in E.164. Stored numbers are typed many ways,
+    // so match on the normalised number, not on the text.
+    const ids = await findCandidateIdsByPhone(supabase, from)
+    const { data: candidates } = ids.length
+      ? await supabase.from('candidates').update({ do_not_contact: true }).in('id', ids).select('id')
+      : { data: [] as { id: string }[] }
 
     for (const c of candidates ?? []) {
       await logActivity(supabase, {

@@ -3,6 +3,7 @@ import { requireHrAccess } from '@/lib/auth/guards'
 import { sendEmail } from '@/lib/providers/email'
 import { logActivity } from '@/lib/activity'
 import { escapeHtml, safeHttpUrl } from '@/lib/security'
+import { appUrl } from '@/lib/appUrl'
 
 // Every value below comes from the database (a candidate's name, a job title)
 // and is escaped before it is placed in the HTML.
@@ -57,8 +58,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     return NextResponse.json({ error: 'This candidate has no email on file' }, { status: 400 })
   }
 
-  const appBase = process.env.APP_BASE_URL ?? 'https://staffing.assorted.group'
-  const link = `${appBase}/schedule/${application.id}`
+  const link = appUrl(`/schedule/${application.id}`)
   const entityName = job?.entities?.name ?? 'Assorted Group'
   const roleTitle = job?.title ?? 'the role'
 

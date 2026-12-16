@@ -14,6 +14,7 @@ import { sendEmail } from '@/lib/providers/email'
 import { t, type Lang } from '@/lib/copy'
 import { logActivity } from '@/lib/activity'
 import { safeEqual, textToHtml } from '@/lib/security'
+import { normalizePhone } from '@/lib/phone'
 
 export const maxDuration = 60
 
@@ -34,8 +35,11 @@ async function processQueueJob(supabase: ReturnType<typeof createServiceClient>,
         .map((q: { q: string }, i: number) => `${i + 1}. ${q.q}`)
         .join('\n')
 
+      const callTo = normalizePhone(candidate?.phone)
+      if (!callTo) throw new Error('Candidate has no usable phone number')
+
       const call = await createCall({
-        phoneNumber: candidate.phone,
+        phoneNumber: callTo,
         assistantId: process.env.VAPI_ASSISTANT_ID!,
         assistantOverrides: {
           model: {
@@ -98,10 +102,14 @@ async function processQueueJob(supabase: ReturnType<typeof createServiceClient>,
       try {
         let providerId = ''
         if (message.channel === 'sms') {
-          const r = await sendSms(candidate.phone, text)
+          const to = normalizePhone(candidate?.phone)
+          if (!to) throw new Error('Candidate has no usable phone number')
+          const r = await sendSms(to, text)
           providerId = r.sid
         } else if (message.channel === 'whatsapp') {
-          const r = await sendWhatsApp(candidate.phone, text)
+          const to = normalizePhone(candidate?.phone)
+          if (!to) throw new Error('Candidate has no usable phone number')
+          const r = await sendWhatsApp(to, text)
           providerId = r.sid
         } else if (message.channel === 'email') {
           // `text` is plain text built from stored values. Escape it for the HTML
