@@ -55,15 +55,21 @@ bucket files, the outputs of each step, and the undo files
 (`handle_new_user_before.sql`, `applications_stage_before.csv`,
 `candidates_stage_before.csv`). It holds personal data. Never commit it.
 
-Commands that worked there (Supabase CLI 3.6, Docker running for the dumps):
+How it was done there (Supabase CLI 3.6, Docker running for the dumps):
+
+- Three dumps with `supabase db dump`: the schema, the data
+  (`--data-only --use-copy`) and the roles (`--role-only`).
+- SQL files with `supabase db query`, one file per command:
 
 ```
-npx supabase db dump --linked -f schema.sql
-npx supabase db dump --linked --data-only --use-copy -f data.sql
-npx supabase db dump --linked --role-only -f roles.sql
 npx supabase db query --remote=<project-ref> --read-only -f <check.sql>
 npx supabase db query --remote=<project-ref> --yes -f <one-file.sql>
 ```
+
+CLI 3.6 did not find the older link file on that machine, so the plain
+`--linked` form failed and the project was named explicitly. In read-only mode
+the CLI refuses a `do $$ ... $$` block, so a file that contains one has to run
+without `--read-only`.
 
 `db query` runs one file and nothing else. It is not `db push`: rule 3 stands.
 
