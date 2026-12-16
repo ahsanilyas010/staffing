@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
+import { moveCandidateStage } from '@/lib/stages'
 import { cn, formatDate, formatRelative, scoreColor, initials } from '@/lib/utils'
 import type { Candidate, PipelineStage, Note, Interview } from '@/lib/supabase/types'
 
@@ -53,15 +54,9 @@ export default function CandidateProfile({ candidate: init, stages, notes: initN
 
   async function changeStage(stageId: string) {
     setMovingStage(true)
-    const supabase = createClient()
-    // RLS blocks updates silently (0 rows), so ask for the row back to detect it
-    const { data: updated, error } = await supabase
-      .from('candidates')
-      .update({ stage_id: stageId, last_activity_at: new Date().toISOString() })
-      .eq('id', candidate.id)
-      .select('id')
-    if (error || !updated?.length) {
-      alert('Could not change the stage. Your role may be read-only (viewer) — ask an admin for edit access.')
+    const result = await moveCandidateStage(createClient(), candidate.id, stageId)
+    if (!result.ok) {
+      alert(`Could not change the stage. ${result.message}`)
       setMovingStage(false)
       return
     }

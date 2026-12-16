@@ -1,5 +1,6 @@
 import { SupabaseClient } from '@supabase/supabase-js'
 import { logActivity } from '@/lib/activity'
+import { appUrl } from '@/lib/appUrl'
 
 export async function runNoShowSweep(supabase: SupabaseClient) {
   const cutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString()
@@ -58,7 +59,7 @@ export async function runNoShowSweep(supabase: SupabaseClient) {
         application_id: application.id,
         channel: 'whatsapp',
         template_key: 'noShowReschedule',
-        payload: { link: `${process.env.APP_BASE_URL}/schedule/${application.id}` },
+        payload: { link: appUrl(`/schedule/${application.id}`) },
         scheduled_for: new Date().toISOString(),
       })
 

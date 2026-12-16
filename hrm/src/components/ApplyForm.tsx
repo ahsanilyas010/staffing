@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { CV_BUCKET, CV_TYPES, MAX_CV_BYTES, cvExtension, newCvPath } from '@/lib/cv'
 
 export default function ApplyForm({ jobSlug, jobTitle }: { jobSlug: string; jobTitle: string }) {
   const [submitting, setSubmitting] = useState(false)
@@ -22,15 +23,26 @@ export default function ApplyForm({ jobSlug, jobTitle }: { jobSlug: string; jobT
       let cvFilePath: string | null = null
       let cvFileName: string | null = null
 
-      if (file && supabase) {
-        const ext = file.name.split('.').pop()
-        const path = `${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`
+      // Hidden field. A person never fills it in, so a value means a script.
+      if (data.get('website')) {
+        setSuccess(true)
+        return
+      }
+
+      if (file) {
+        const ext = cvExtension(file.name)
+        if (!ext) throw new Error('Please upload your CV as a PDF, DOC or DOCX file.')
+        if (file.size > MAX_CV_BYTES) throw new Error('Your CV must be 10 MB or smaller.')
+
+        // The storage rule only accepts a visitor's file under a name in this
+        // exact format, with one of the three allowed types.
+        const path = newCvPath(ext)
         const { error: upErr } = await supabase.storage
-          .from('cvs')
-          .upload(path, file, { cacheControl: '3600', upsert: false })
-        if (upErr) throw new Error('CV upload failed: ' + upErr.message)
+          .from(CV_BUCKET)
+          .upload(path, file, { cacheControl: '3600', upsert: false, contentType: CV_TYPES[ext] })
+        if (upErr) throw new Error('We could not upload your CV. Please try again.')
         cvFilePath = path
-        cvFileName = file.name
+        cvFileName = file.name.slice(0, 255)
       }
 
       const params = new URLSearchParams(window.location.search)
@@ -56,8 +68,8 @@ export default function ApplyForm({ jobSlug, jobTitle }: { jobSlug: string; jobT
       })
 
       if (!res.ok) {
-        const body = await res.json()
-        throw new Error(body.error ?? 'Application failed')
+        const body = await res.json().catch(() => null)
+        throw new Error(body?.error ?? 'Application failed. Please try again.')
       }
 
       setSuccess(true)
@@ -93,7 +105,9 @@ export default function ApplyForm({ jobSlug, jobTitle }: { jobSlug: string; jobT
         <input name="last_name" required placeholder="Last name" className="input" />
       </div>
       <input name="email" type="email" required placeholder="Email" className="input" />
-      <input name="phone" required placeholder="Phone (+92...)" className="input" />
+      <input name="phone" type="tel" required placeholder="Phone (0300 1234567 or +92 300 1234567)" className="input" />
+      {/* Honeypot: hidden from people, tempting for scripts */}
+      <input name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" style={{ display: 'none' }} />
       <div className="grid grid-cols-2 gap-4">
         <input name="country" placeholder="Country" defaultValue="Pakistan" className="input" />
         <select name="relocation_pref" className="input">
@@ -108,10 +122,10 @@ export default function ApplyForm({ jobSlug, jobTitle }: { jobSlug: string; jobT
         <input name="salary_expectation" placeholder="Salary expectation (PKR)" className="input" />
       </div>
       <div>
-        <label className="block text-sm text-slate-600 mb-1.5">Upload CV (optional)</label>
+        <label className="block text-sm text-slate-600 mb-1.5">Upload CV (optional, PDF or Word, up to 10 MB)</label>
         <input
           type="file"
-          accept=".pdf,.doc,.docx"
+          accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           className="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-orange-50 file:text-orange-700"
         />

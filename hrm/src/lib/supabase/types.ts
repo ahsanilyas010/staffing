@@ -54,6 +54,8 @@ export interface Candidate {
   last_name: string
   email: string
   phone: string | null
+  /** phone in E.164, filled by the database (migration 010). Read-only. */
+  phone_e164?: string | null
   country: string | null
   relocation_pref: string | null
   preferred_role: string | null

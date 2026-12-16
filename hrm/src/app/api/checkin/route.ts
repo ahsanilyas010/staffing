@@ -1,18 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { logActivity } from '@/lib/activity'
+import { findCandidateIdsByPhone } from '@/lib/candidatesByPhone'
 
 export async function POST(request: NextRequest) {
-  const { phone } = await request.json()
+  const body = await request.json().catch(() => null)
   const supabase = createServiceClient()
 
-  const { data: candidate } = await supabase
-    .from('candidates')
-    .select('id, first_name, last_name')
-    .eq('phone', phone)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .single()
+  // People type their number many ways at the kiosk. Match on the normalised number.
+  const ids = await findCandidateIdsByPhone(supabase, body?.phone)
+  const { data: candidate } = ids.length
+    ? await supabase
+        .from('candidates')
+        .select('id, first_name, last_name')
+        .in('id', ids)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+    : { data: null }
 
   if (!candidate) {
     return NextResponse.json({ error: 'No candidate found with that phone number' }, { status: 404 })

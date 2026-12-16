@@ -1,5 +1,6 @@
 import { SupabaseClient } from '@supabase/supabase-js'
 import { logActivity } from '@/lib/activity'
+import { appUrl } from '@/lib/appUrl'
 
 // Vapi endedReason values that mean the candidate never actually talked to the assistant.
 const NO_ANSWER_REASONS = new Set([
@@ -90,7 +91,7 @@ export async function startDrip(supabase: SupabaseClient, applicationId: string,
       application_id: applicationId,
       channel: step.channel,
       template_key: step.templateKey,
-      payload: { role: roleTitle, link: `${process.env.APP_BASE_URL}/schedule/${applicationId}` },
+      payload: { role: roleTitle, link: appUrl(`/schedule/${applicationId}`) },
       scheduled_for: new Date(Date.now() + step.offsetHours * 60 * 60 * 1000).toISOString(),
     })
   }
