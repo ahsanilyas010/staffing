@@ -1,61 +1,47 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireHrAccess } from '@/lib/auth/guards'
+import { dbErrorStatus, isUuid } from '@/lib/clients'
 
-function slugify(name: string) {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
-}
-
+// Turns a client requirement into a client with one open requisition.
+// The work is done by public.convert_requirement() (migration 012) in one
+// transaction, so a failure part-way leaves nothing behind.
+//
+// Body (optional): { client_id } to add the requirement to a client that
+// already exists. Without it, a client with the same name is NOT reused
+// silently: the answer is 409 with that client, and the screen asks first.
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
   const access = await requireHrAccess('write')
   if (!access.ok) return access.response
-  const { supabase, user } = access
+  const { supabase } = access
 
-  const { data: lead } = await supabase.from('client_requirements').select('*').eq('id', params.id).single()
-  if (!lead) return NextResponse.json({ error: 'Lead not found' }, { status: 404 })
+  if (!isUuid(params.id)) return NextResponse.json({ error: 'Requirement not found' }, { status: 404 })
 
-  const { data: client, error: clientError } = await supabase
-    .from('clients')
-    .insert({
-      name: lead.company_name,
-      slug: slugify(lead.company_name),
-      contacts: [{ name: lead.contact_name, email: lead.email, phone: lead.phone }],
-      payroll_model: 'assorted_payroll',
-    })
-    .select()
-    .single()
+  const body = await request.json().catch(() => null)
+  const clientId: unknown = body?.client_id ?? null
+  if (clientId !== null && !isUuid(clientId)) {
+    return NextResponse.json({ error: 'client_id is not valid' }, { status: 400 })
+  }
 
-  if (clientError) return NextResponse.json({ error: clientError.message }, { status: 400 })
+  const { data, error } = await supabase.rpc('convert_requirement', {
+    p_requirement_id: params.id,
+    p_client_id: clientId,
+  })
 
-  const { data: job } = await supabase
-    .from('jobs')
-    .insert({
-      title: lead.roles,
-      slug: `${slugify(lead.roles)}-${client.slug}-${Date.now().toString(36)}`,
-      client_id: client.id,
-      status: 'open',
-      headcount_open: lead.headcount ?? 1,
-    })
-    .select()
-    .single()
+  if (error) return NextResponse.json({ error: error.message }, { status: dbErrorStatus(error) })
 
-  const { data: requisition, error: reqError } = await supabase
-    .from('requisitions')
-    .insert({
-      client_id: client.id,
-      job_id: job?.id,
-      headcount: lead.headcount ?? 1,
-      status: 'open',
-      created_by: user.id,
-    })
-    .select()
-    .single()
+  const result = data as
+    | { status: 'converted'; client_id: string; requisition_id: string }
+    | { status: 'client_exists'; client_id: string; client_name: string }
+    | { status: 'already_converted'; client_id: string }
 
-  if (reqError) return NextResponse.json({ error: reqError.message }, { status: 400 })
+  if (result.status === 'client_exists') {
+    return NextResponse.json(
+      { error: 'A client with this name already exists', existing_client: { id: result.client_id, name: result.client_name } },
+      { status: 409 }
+    )
+  }
 
-  await supabase
-    .from('client_requirements')
-    .update({ status: 'won', converted_client_id: client.id })
-    .eq('id', params.id)
-
-  return NextResponse.json({ client, requisition })
+  // 'already_converted' (a second click, or two people at once) is a success:
+  // the requirement is a client either way.
+  return NextResponse.json({ client_id: result.client_id, status: result.status })
 }

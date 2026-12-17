@@ -19,7 +19,7 @@ export default async function ReportsPage() {
     supabase.from('candidates').select('created_at').gte('created_at', new Date(Date.now() - 30 * 86_400_000).toISOString()),
     supabase.from('candidates').select('source'),
     supabase.from('candidates').select('id', { count: 'exact', head: true }).eq('bench', true),
-    supabase.from('requisitions').select('id, status, created_at, updated_at'),
+    supabase.from('requisitions').select('id, status, created_at, filled_at'),
     supabase.from('employees').select('id, status, joining_date'),
   ])
 
@@ -58,7 +58,7 @@ export default async function ReportsPage() {
     : 0
 
   const openRequisitions = requisitions?.filter((r: any) => r.status === 'open') ?? []
-  const filledRequisitions = requisitions?.filter((r: any) => r.status === 'filled') ?? []
+  const filledRequisitions = requisitions?.filter((r: any) => r.status === 'filled' && r.filled_at) ?? []
   const avgAgeingDays = openRequisitions.length
     ? Math.round(
         openRequisitions.reduce((s: number, r: any) => s + (Date.now() - new Date(r.created_at).getTime()) / 86_400_000, 0) /
@@ -68,7 +68,7 @@ export default async function ReportsPage() {
   const avgTimeToFillDays = filledRequisitions.length
     ? Math.round(
         filledRequisitions.reduce(
-          (s: number, r: any) => s + (new Date(r.updated_at).getTime() - new Date(r.created_at).getTime()) / 86_400_000,
+          (s: number, r: any) => s + (new Date(r.filled_at).getTime() - new Date(r.created_at).getTime()) / 86_400_000,
           0
         ) / filledRequisitions.length
       )

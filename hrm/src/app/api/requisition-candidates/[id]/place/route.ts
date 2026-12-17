@@ -1,61 +1,45 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireHrAccess } from '@/lib/auth/guards'
 import { logActivity } from '@/lib/activity'
+import { dbErrorStatus, isIsoDate, isUuid, optionalAmount } from '@/lib/clients'
 
+// Places a candidate the client approved. public.place_candidate()
+// (migration 012) creates the placement, marks the submission placed and
+// fills the requisition in one transaction.
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
   const access = await requireHrAccess('write')
   if (!access.ok) return access.response
   const { supabase, user } = access
 
-  const { start_date, bill_rate_pkr, pay_rate_pkr } = await request.json()
+  if (!isUuid(params.id)) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
-  const { data: rc } = await supabase
-    .from('requisition_candidates')
-    .select('id, candidate_id, requisition_id')
-    .eq('id', params.id)
-    .single()
-
-  if (!rc) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-
-  const guaranteeUntil = new Date(start_date)
-  guaranteeUntil.setDate(guaranteeUntil.getDate() + 30)
-
-  const { data: placement, error } = await supabase
-    .from('placements')
-    .insert({
-      candidate_id: rc.candidate_id,
-      requisition_id: rc.requisition_id,
-      start_date,
-      bill_rate_pkr,
-      pay_rate_pkr,
-      guarantee_until: guaranteeUntil.toISOString().slice(0, 10),
-    })
-    .select()
-    .single()
-
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 })
-
-  await supabase.from('requisition_candidates').update({ status: 'placed' }).eq('id', params.id)
-  await supabase.from('candidates').update({ bench: false }).eq('id', rc.candidate_id)
-
-  const { data: requisition } = await supabase.from('requisitions').select('headcount, id').eq('id', rc.requisition_id).single()
-  const { count: placedCount } = await supabase
-    .from('placements')
-    .select('id', { count: 'exact', head: true })
-    .eq('requisition_id', rc.requisition_id)
-    .eq('status', 'active')
-
-  if (requisition && (placedCount ?? 0) >= requisition.headcount) {
-    await supabase.from('requisitions').update({ status: 'filled' }).eq('id', requisition.id)
+  const body = await request.json().catch(() => null)
+  const startDate: unknown = body?.start_date
+  if (!isIsoDate(startDate)) {
+    return NextResponse.json({ error: 'Choose the start date.' }, { status: 400 })
   }
+  const billRate = optionalAmount(body?.bill_rate_pkr)
+  const payRate = optionalAmount(body?.pay_rate_pkr)
+  if (!billRate.ok || !payRate.ok) {
+    return NextResponse.json({ error: 'Rates must be numbers, zero or more.' }, { status: 400 })
+  }
+
+  const { data: placementId, error } = await supabase.rpc('place_candidate', {
+    p_submission_id: params.id,
+    p_start_date: startDate,
+    p_bill_rate_pkr: billRate.value,
+    p_pay_rate_pkr: payRate.value,
+  })
+
+  if (error) return NextResponse.json({ error: error.message }, { status: dbErrorStatus(error) })
 
   await logActivity(supabase, {
     entityType: 'placement',
-    entityId: placement.id,
+    entityId: placementId as string,
     actor: user.id,
     action: 'placement_created',
-    reason: `Placed candidate ${rc.candidate_id} on requisition ${rc.requisition_id}`,
+    reason: `Placed from submission ${params.id}`,
   })
 
-  return NextResponse.json({ placement })
+  return NextResponse.json({ placement: { id: placementId } })
 }

@@ -1,5 +1,8 @@
 import { createClient } from '@/lib/supabase/server'
 import RequisitionsList from '@/components/RequisitionsList'
+import { canWrite } from '@/lib/clientRequirements'
+import { isUuid } from '@/lib/clients'
+import type { HrUserRole } from '@/lib/supabase/types'
 
 export const revalidate = 0
 
@@ -8,22 +11,40 @@ export default async function RequisitionsPage({ searchParams }: { searchParams:
 
   let query = supabase
     .from('requisitions')
-    .select('*, clients(name), jobs(title)')
+    .select(
+      'id, title, headcount, status, created_at, requirement_id, clients(id, name), ' +
+      'requisition_candidates(id, status, candidates(id, first_name, last_name, preferred_role, experience_years)), ' +
+      'placements(status)'
+    )
     .order('created_at', { ascending: false })
 
-  if (searchParams.client) query = query.eq('client_id', searchParams.client)
+  if (isUuid(searchParams.client)) query = query.eq('client_id', searchParams.client)
 
-  const { data: requisitions } = await query
-  const { data: clients } = await supabase.from('clients').select('id, name').order('name')
-  const { data: jobs } = await supabase.from('jobs').select('id, title').not('client_id', 'is', null)
+  const [{ data: requisitions, error }, { data: clients }, { data: role }] = await Promise.all([
+    query,
+    supabase.from('clients').select('id, name').order('name'),
+    supabase.rpc('hr_role'),
+  ])
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Requisitions</h1>
-        <p className="text-slate-500 text-sm mt-0.5">Open client headcount requests</p>
+        <p className="text-slate-500 text-sm mt-0.5">
+          What each client has asked for, the candidates put forward, and the client&apos;s answer
+        </p>
       </div>
-      <RequisitionsList requisitions={requisitions ?? []} clients={clients ?? []} jobs={jobs ?? []} />
+      {error && (
+        <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2" role="alert">
+          Could not load requisitions: {error.message}
+        </p>
+      )}
+      <RequisitionsList
+        requisitions={(requisitions ?? []) as any}
+        clients={clients ?? []}
+        defaultClientId={isUuid(searchParams.client) ? searchParams.client : ''}
+        editable={canWrite((role as HrUserRole | null) ?? null)}
+      />
     </div>
   )
 }

@@ -13,7 +13,7 @@ export default async function ClientPortalPage({ params }: { params: { slug: str
   if (!session) redirect('/client/login')
 
   const { data: client } = await supabase.from('clients').select('id, name, slug').eq('slug', params.slug).single()
-  if (!client) redirect('/client/login')
+  if (!client) redirect('/client')
 
   const { data: membership } = await supabase
     .from('client_users')
@@ -22,7 +22,7 @@ export default async function ClientPortalPage({ params }: { params: { slug: str
     .eq('client_id', client.id)
     .single()
 
-  if (!membership) redirect('/client/login')
+  if (!membership) redirect('/client')
 
   const { data: requisitions } = await supabase
     .from('requisitions')

@@ -11,10 +11,17 @@ tables do not work in production until the tables exist.
 |---|---|---|
 | `phase3_scheduling.sql` | `interview_slots`, booking trigger, 14 days of slots | Self-scheduling links, front-desk check-in, Interview Slots page |
 | `phase4_offers_onboarding.sql` | `offers`, `onboarding_items`, `employees` | Offer letters, onboarding uploads, employee records |
-| `phase5_staff_augmentation.sql` | `clients`, `client_users`, `requisitions`, `requisition_candidates`, `placements`, `timesheets` | Clients, Requisitions, Placements, Timesheets, the client portal |
+| `phase5_staff_augmentation.sql` | `client_users`, `timesheets`, the client policies (its `clients`, `requisitions`, `requisition_candidates` and `placements` were replaced by `migrations/012_clients.sql`) | Timesheets, the client portal |
 | `phase5_bench_search.sql` | `candidate_embeddings`, `match_candidates()` | Bench search, requisition matching |
 
 All four need `migrations/009_phase1_hiring_foundation.sql` first.
+
+**Do not run `phase5_staff_augmentation.sql` as it stands, before or after
+012.** Its four HR tables have a different shape from the ones 012 creates
+(a requisition there needs a job; in 012 it has its own title), and its
+`create table if not exists` would skip them silently and then add client
+policies on top. Client portal logins and timesheets need new files written
+against the 012 tables.
 
 ## What was fixed while they sat here
 
@@ -35,6 +42,21 @@ drafts were tested" in `../MIGRATIONS.md` for what that test did and did not
 cover.
 
 ## Known gaps, not fixed
+
+Found on 2026-12-17 by running the client portal and timesheet code against
+the phase 5 draft as different logins:
+
+- A client login cannot read its own `clients` row, any job title or any
+  candidate name (no policy lets it), so the portal shows nothing and
+  `/client` used to bounce between two pages. No code creates `client_users`.
+- A client login **can** read `placements.pay_rate_pkr` (what we pay the
+  person), can change a timesheet's hours and status directly, and can set a
+  submission to `placed`.
+- Timesheets are never generated: the cron sends GET to a route that only
+  answers POST, at 09:00 UTC, while the code only acts on Monday 04:00 UTC.
+  The link is sent with the onboarding WhatsApp template. The public
+  timesheet link accepts any number of hours, negative ones too, and reopens
+  an approved timesheet. The CSV export assumes a weekly rate.
 
 - `phase5_staff_augmentation.sql`: the two policies that let a client user
   update a submitted candidate or a timesheet limit which rows they can change

@@ -8,7 +8,10 @@ database disagree, the database is right: check it, then correct this file.
 
 Production state: 001 to 007 as reported from read-only checks on 2026-12-05;
 008, the reconcile script and 010 as run on 2026-12-16 from the owner's
-computer with the Supabase CLI, after a backup.
+computer with the Supabase CLI, after a backup. Confirmed again on 2026-12-17
+with `checks/003_preflight_hiring_and_clients.sql`: PostgreSQL 17.12, 262
+candidates, 6 client requirements, 5 HR logins, 9 stages, none of the 009,
+011, 012 or draft tables present.
 
 | File | Production | Notes |
 |---|---|---|
@@ -24,6 +27,7 @@ computer with the Supabase CLI, after a backup.
 | `migrations/009_phase1_hiring_foundation.sql` | **Not applied. Do not apply yet.** | Hiring module tables. Needs a rehearsal on a copy first. See "Before 009" below. |
 | `migrations/010_phone_e164_and_stage_moves.sql` | Applied 2026-12-16 | Build plan Step 2. Adds `candidates.phone_e164` (filled by Postgres), `move_candidate_stage()` and a trigger that keeps a candidate's stage equal to their application's. Applied before 009 on purpose. Changed no existing data. Checked after: of 262 candidates 253 have a usable number, 3 have one that cannot be read and 6 have none; signed-in users can no longer run the old `advance_candidate_stage()`; drift 0. |
 | `migrations/011_cv_evaluations.sql` | **Not applied.** | Build plan Step 3. Append-only `cv_evaluations` table for structured CV ranking. Depends only on 001–007 (can be applied before 009). |
+| `migrations/012_clients.sql` | **Not applied.** | Clients module, HR side only: `clients`, `requisitions`, `requisition_candidates`, `placements`, a `converted_client_id` column on `client_requirements`, and the functions `convert_requirement()` and `place_candidate()`. Depends only on 001 to 008 (does **not** need 009 or 011). Changes no existing row. See "Applying 012". |
 | `drafts/*.sql` | Not applied | Not migrations. See `drafts/README.md`. |
 
 When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
@@ -121,6 +125,53 @@ no usable phone (6 empty, 3 unreadable), 9 groups of candidates sharing an
 email, 12 groups sharing a phone number, and no stage drift. Duplicates are
 listed for HR to review and are never merged automatically.
 
+## Applying 012
+
+012 is what "Convert to client" on a client requirement needs. It was written
+on 2026-12-17 after an audit of `drafts/phase5_staff_augmentation.sql`, and it
+replaces the HR side of that draft. It leaves out client portal logins and
+timesheets on purpose: both were found unsafe or unable to work (see the
+draft's README) and come back as their own files when they are built.
+
+Order matters: **deploy the app code first, then run 012.** The old Convert
+button, pressed after 012 exists, would leave a client row with no requisition
+behind. The new code pressed before 012 exists writes nothing and only shows
+an error.
+
+1. Back up first (rule 1).
+2. Merge and deploy the app code that goes with 012 (the same pull request).
+   Until step 4 the Clients, Requisitions and Placements pages show a "could
+   not load" message, and Convert fails without writing anything.
+3. Run `checks/003_preflight_hiring_and_clients.sql` (read-only, prints
+   counts and structure, no personal data). `names_that_would_collide` must
+   be empty and `server_version` should still be 17.x.
+4. Run `migrations/012_clients.sql` as one file. It is one transaction: an
+   error leaves nothing behind. It ends by asking the API to reload its list
+   of tables, so no restart is needed.
+5. Check: the four tables exist with row level security on and three
+   policies each (read, insert, update; nobody can delete), and
+   `select count(*) from client_requirements` is unchanged. Then convert one
+   real requirement in the app.
+
+To undo before any client is entered: drop the two functions, the four tables
+and the `converted_client_id` column. After real clients exist, do not drop;
+fix forward.
+
+Things to know:
+
+- Converting never creates a public job advert. A requisition carries its own
+  title, copied from the requirement's "roles" text.
+- Two requirements from the same company become two requisitions under one
+  client. The app asks before it reuses an existing client.
+- Rates on a placement are PKR per month. The guarantee period is 30 days
+  from the start date.
+- Nothing can be deleted from these tables through the app. A requisition is
+  cancelled, a placement is ended.
+- `activity_log` comes with 009, so until 009 is applied the "who did it" for
+  these tables is the `created_by` / `submitted_by` column on each row.
+- The Step 4 plan also names a file 012. Whichever is merged second takes the
+  next free number; the files do not depend on each other.
+
 ## Before 009
 
 1. `oneoff/2026-12_reconcile_stage_drift.sql` was run on 2026-12-16 and 010
@@ -133,6 +184,31 @@ listed for HR to review and are never merged automatically.
 3. Know what 009 changes for staff: three stages are added and all stages are
    renumbered into one order of 12. The 13 job templates it seeds are created
    paused, so nothing appears on the public apply pages until HR opens a job.
+
+## How 012 was tested
+
+On 2026-12-17, on a local PostgreSQL 17.12 database (the production version)
+built from the repository files in production order (001 to 008, the
+reconcile script, 010) and filled with invented rows to the production counts
+(262 candidates and applications, 6 client requirements, 5 HR logins).
+
+- 012 was run twice: no error, and a checksum of every existing table was the
+  same before and after. Stages stayed at 9 and jobs at 0.
+- 17 checks as different logins: a viewer, a login with no HR row and a
+  visitor are refused; a recruiter converts; converting twice is harmless; a
+  second requirement from the same company is attached only when asked;
+  placing needs the client's approval, a start date and an open requisition;
+  nobody is placed twice; a requisition turns `filled` at its headcount;
+  nothing can be deleted, not even by an admin.
+- The app screens were run in a real browser against that database through
+  PostgREST (the API server Supabase uses) with a stand-in for sign-in:
+  24 checks from "Convert to client" to an ended placement, as a recruiter, a
+  viewer and signed out.
+- For comparison, 009 followed by the phase 5 draft was also run twice on the
+  same database: no error and no change to existing rows other than 3 added
+  stages and 13 paused jobs.
+
+Not tested: a copy of the real production data, and real Supabase sign-in.
 
 ## How 008, 009 and the drafts were tested
 

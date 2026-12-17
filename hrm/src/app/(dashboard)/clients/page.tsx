@@ -1,12 +1,17 @@
 import { createClient } from '@/lib/supabase/server'
 import ClientsList from '@/components/ClientsList'
+import { canWrite } from '@/lib/clientRequirements'
+import type { HrUserRole } from '@/lib/supabase/types'
 
 export const revalidate = 0
 
 export default async function ClientsPage() {
   const supabase = createClient()
 
-  const { data: clients } = await supabase.from('clients').select('*').order('created_at', { ascending: false })
+  const [{ data: clients, error }, { data: role }] = await Promise.all([
+    supabase.from('clients').select('id, name, payroll_model, contacts').order('created_at', { ascending: false }),
+    supabase.rpc('hr_role'),
+  ])
 
   return (
     <div className="space-y-6">
@@ -17,7 +22,12 @@ export default async function ClientsPage() {
           <a href="/requirements" className="text-brand-600 hover:underline">Client Requirements</a>, convert one from there.
         </p>
       </div>
-      <ClientsList clients={clients ?? []} />
+      {error && (
+        <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2" role="alert">
+          Could not load clients: {error.message}
+        </p>
+      )}
+      <ClientsList clients={clients ?? []} editable={canWrite((role as HrUserRole | null) ?? null)} />
     </div>
   )
 }

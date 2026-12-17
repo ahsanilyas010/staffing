@@ -76,14 +76,28 @@ export default function RequirementDetail({ requirement: init, notes: initNotes,
     setNoteText('')
   }
 
-  async function convertToClient() {
+  // A client with the same name may already exist. The server never reuses
+  // it silently: it answers 409 with that client, and we ask first.
+  async function convertToClient(existingClientId?: string) {
     setConverting(true)
     setError(null)
     try {
-      const res = await fetch(`/api/client-requirements/${req.id}/convert`, { method: 'POST' })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error ?? 'Conversion failed')
-      router.push(`/requisitions?client=${data.client.id}`)
+      const res = await fetch(`/api/client-requirements/${req.id}/convert`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(existingClientId ? { client_id: existingClientId } : {}),
+      })
+      const data = await res.json().catch(() => null)
+      if (res.status === 409 && data?.existing_client && !existingClientId) {
+        const { id, name } = data.existing_client as { id: string; name: string }
+        if (confirm(`"${name}" is already a client. Add this requirement to that client?`)) {
+          return convertToClient(id)
+        }
+        setConverting(false)
+        return
+      }
+      if (!res.ok) throw new Error(data?.error ?? 'Conversion failed')
+      router.push(`/requisitions?client=${data.client_id}`)
       router.refresh()
     } catch (err) {
       setError((err as Error).message)
@@ -187,12 +201,17 @@ export default function RequirementDetail({ requirement: init, notes: initNotes,
           {!editable && <span className="text-xs text-slate-400">Read-only access</span>}
           <div className="ml-auto flex items-center gap-2">
             {editable && !req.converted_client_id && (
-              <button onClick={convertToClient} disabled={converting} className="btn-primary text-xs">
+              <button onClick={() => convertToClient()} disabled={converting} className="btn-primary text-xs">
                 <Building2 className="h-3.5 w-3.5" /> {converting ? 'Converting…' : 'Convert to client'}
               </button>
             )}
             {req.converted_client_id && (
-              <span className="text-xs text-emerald-600 font-medium">Converted to client</span>
+              <Link
+                href={`/requisitions?client=${req.converted_client_id}`}
+                className="text-xs text-emerald-600 font-medium hover:underline"
+              >
+                Converted to client · view requisitions →
+              </Link>
             )}
             {isAdmin && (
               <button onClick={remove} disabled={saving} className="btn-ghost text-red-600 hover:bg-red-50">

@@ -8,6 +8,12 @@
 -- Needs migrations 008_signup_no_auto_hr_user.sql (so that a client login
 -- does not become an HR viewer) and 009_phase1_hiring_foundation.sql first.
 -- Idempotent — safe to re-run
+--
+-- 2026-12-17: clients, requisitions, requisition_candidates and placements
+-- now live in migrations/012_clients.sql, with a different shape. DO NOT RUN
+-- THIS FILE before or after 012. What is still only here: client_users,
+-- timesheets and the client policies, which need rewriting against the 012
+-- tables first (see drafts/README.md, "Known gaps").
 -- ============================================================
 
 create table if not exists public.clients (
