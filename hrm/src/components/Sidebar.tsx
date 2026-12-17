@@ -4,7 +4,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import {
   LayoutDashboard, Users, Briefcase, Mic2, BarChart3, LogOut,
   CalendarClock, FileSignature, ClipboardCheck, Building2, ListChecks,
-  UserSearch, HandCoins, Clock, Sparkles
+  UserSearch, HandCoins, Clock, Sparkles, AudioLines
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { cn, initials } from '@/lib/utils'
@@ -14,6 +14,7 @@ const nav = [
   { href: '/pipeline',      label: 'Pipeline',      icon: LayoutDashboard },
   { href: '/candidates',    label: 'Candidates',    icon: Users },
   { href: '/screening/cvs', label: 'CV Ranking',    icon: Sparkles },
+  { href: '/screening/voice', label: 'Voice Screening', icon: AudioLines },
   { href: '/requirements',  label: 'Client Requirements', icon: Building2 },
   { href: '/jobs',          label: 'Jobs',          icon: Briefcase },
   { href: '/interviews',    label: 'Interviews',    icon: Mic2 },
