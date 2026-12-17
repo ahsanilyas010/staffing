@@ -27,7 +27,11 @@ import {
   type BpoRoleId,
   type FitBucket,
 } from '@/lib/screening/rubrics'
-import { findDuplicateCandidates, safeExternalHttpUrl } from '@/lib/screening/textUtils'
+import {
+  csvEscapeCell,
+  findDuplicateCandidates,
+  safeExternalHttpUrl,
+} from '@/lib/screening/textUtils'
 import type { CvEvaluationRow, ScreeningCandidateRow } from '@/lib/screening/types'
 
 type RoleView = 'best' | BpoRoleId
@@ -47,13 +51,8 @@ interface Props {
 const BPO_KEYWORD_RE = /\b(bpo|sales|telesales|telemarketing|support|csr|call\s*cent|client\s*serv|customer|business\s*dev|any\s*suitable|open)\b/i
 const ISB_RWP_RE = /\b(islamabad|rawalpindi|isb|rwp|bahria|dha|pwd|wah|taxila|chaklala)\b/i
 
-function csvEscape(value: unknown): string {
-  const s = String(value ?? '').replace(/"/g, '""')
-  return `"${s}"`
-}
-
 function triggerCsvDownload(filename: string, rows: unknown[][]) {
-  const csv = rows.map((r) => r.map(csvEscape).join(',')).join('\n')
+  const csv = rows.map((r) => r.map(csvEscapeCell).join(',')).join('\n')
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -253,6 +252,9 @@ export default function CvRankingBoard({
     let totalScored = 0
     let totalUnreadable = 0
     let totalFailed = 0
+    let stoppedNoProgress = false
+    let prevRemaining: number | null = null
+    const attemptedIds = new Set<string>()
 
     try {
       while (!stopRequested.current) {
@@ -264,27 +266,59 @@ export default function CvRankingBoard({
         const res = await fetch('/api/screening/cv-batch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode, limit: 4 }),
+          body: JSON.stringify({
+            mode,
+            limit: 4,
+            excludeCandidateIds: Array.from(attemptedIds),
+          }),
         })
         const data = await res.json()
         if (!res.ok) {
           throw new Error(data.error ?? `Batch failed (${res.status})`)
         }
-        totalDone += data.processed ?? 0
-        totalScored += data.scored ?? 0
-        totalUnreadable += data.unreadable ?? 0
-        totalFailed += data.failed ?? 0
+        for (const r of (data.results ?? []) as Array<{ candidate_id?: string }>) {
+          if (r.candidate_id) attemptedIds.add(r.candidate_id)
+        }
+        const roundProcessed = data.processed ?? 0
+        const roundScored = data.scored ?? 0
+        const roundUnreadable = data.unreadable ?? 0
+        const roundFailed = data.failed ?? 0
+
+        totalDone += roundProcessed
+        totalScored += roundScored
+        totalUnreadable += roundUnreadable
+        totalFailed += roundFailed
         router.refresh()
 
         const remaining = mode === 'unscored' ? data.remainingUnscored : data.remainingFailed
-        if (!data.processed || remaining <= 0) break
+        if (!roundProcessed || remaining <= 0) break
+
+        // Stop immediately when a retry round makes zero progress so repeated failures
+        // never spin through paid API calls or bloat cv_evaluations.
+        const madeProgress = roundScored + roundUnreadable > 0
+        if (mode === 'retry_failed' && !madeProgress) {
+          stoppedNoProgress = true
+          break
+        }
+        if (prevRemaining !== null && remaining >= prevRemaining && !madeProgress) {
+          stoppedNoProgress = true
+          break
+        }
+        prevRemaining = remaining
       }
 
-      setBatchStatus(
-        stopRequested.current
-          ? `Stopped after ${totalDone} CV(s) (${totalScored} scored, ${totalUnreadable} unreadable, ${totalFailed} failed).`
-          : `Done: processed ${totalDone} CV(s) (${totalScored} scored, ${totalUnreadable} unreadable, ${totalFailed} failed).`
-      )
+      if (stoppedNoProgress) {
+        setBatchError(
+          `Stopped after ${totalDone} CV(s): the latest round made no progress (${totalFailed} failed). Check error details in the Unreadable / Failed lane before retrying.`
+        )
+        setBatchStatus(null)
+      } else {
+        setBatchStatus(
+          stopRequested.current
+            ? `Stopped after ${totalDone} CV(s) (${totalScored} scored, ${totalUnreadable} unreadable, ${totalFailed} failed).`
+            : `Done: processed ${totalDone} CV(s) (${totalScored} scored, ${totalUnreadable} unreadable, ${totalFailed} failed).`
+        )
+      }
     } catch (err) {
       setBatchError((err as Error).message)
     } finally {

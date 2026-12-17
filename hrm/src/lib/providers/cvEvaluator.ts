@@ -14,6 +14,18 @@ import {
 import { verifyEvidenceQuote } from '@/lib/screening/textUtils'
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
+const GEMINI_TIMEOUT_MS = 35_000
+const GEMINI_MAX_OUTPUT_TOKENS = 8192
+
+export function buildThinkingConfig(
+  modelId: string
+): { thinkingBudget: number } | { thinkingLevel: 'low' } {
+  // Gemini 2.5 uses numeric thinkingBudget; Gemini 3.x / 4.x+ use thinkingLevel.
+  if (/^gemini-2\.5/i.test(modelId.trim())) {
+    return { thinkingBudget: 512 }
+  }
+  return { thinkingLevel: 'low' }
+}
 
 const CRITERION_KEY_LIST = CV_CRITERIA.map((c) => c.key)
 
@@ -86,6 +98,7 @@ export interface EvaluateCvParams {
   rawTextForVerification: string
   preferredRoleHint?: string | null
   experienceHint?: string | null
+  timeoutMs?: number
 }
 
 export interface EvaluateCvResult {
@@ -129,30 +142,47 @@ export async function evaluateCv(params: EvaluateCvParams): Promise<EvaluateCvRe
     '</cv_text>',
   ].join('\n')
 
-  const res = await fetch(`${GEMINI_API_BASE}/${encodeURIComponent(modelId)}:generateContent`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: SYSTEM_INSTRUCTION }],
+  const timeoutMs = params.timeoutMs ?? GEMINI_TIMEOUT_MS
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+
+  let res: Response
+  try {
+    res = await fetch(`${GEMINI_API_BASE}/${encodeURIComponent(modelId)}:generateContent`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
       },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: userPrompt }],
+      signal: controller.signal,
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: SYSTEM_INSTRUCTION }],
         },
-      ],
-      generationConfig: {
-        temperature: 0.1,
-        maxOutputTokens: 2048,
-        responseMimeType: 'application/json',
-        responseSchema: RESPONSE_SCHEMA,
-      },
-    }),
-  })
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: userPrompt }],
+          },
+        ],
+        generationConfig: {
+          // Intentionally omit `temperature`: Google advises against setting it on Gemini 3.x+.
+          // maxOutputTokens includes internal thinking tokens, so keep thinking low and cap high.
+          maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS,
+          thinkingConfig: buildThinkingConfig(modelId),
+          responseMimeType: 'application/json',
+          responseSchema: RESPONSE_SCHEMA,
+        },
+      }),
+    })
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') {
+      throw new Error(`Gemini CV evaluation timed out after ${Math.round(timeoutMs / 1000)}s`)
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
 
   if (!res.ok) {
     const errText = await res.text()
@@ -160,16 +190,29 @@ export async function evaluateCv(params: EvaluateCvParams): Promise<EvaluateCvRe
   }
 
   const data = await res.json()
-  const rawJsonText: string | undefined = data?.candidates?.[0]?.content?.parts?.[0]?.text
+  const candidate = data?.candidates?.[0]
+  const finishReason: string =
+    candidate?.finishReason ?? data?.promptFeedback?.blockReason ?? 'UNKNOWN'
+
+  const parts: Array<{ text?: string; thought?: boolean }> = candidate?.content?.parts ?? []
+  const answerPart = parts.find(
+    (p) => !p.thought && typeof p.text === 'string' && p.text.trim().length > 0
+  )
+  const rawJsonText = answerPart?.text
+
   if (!rawJsonText) {
-    throw new Error('Gemini returned an empty response for CV evaluation')
+    throw new Error(`Gemini returned an empty response (finishReason: ${finishReason})`)
+  }
+
+  if (finishReason !== 'STOP') {
+    throw new Error(`Gemini response did not finish cleanly (finishReason: ${finishReason})`)
   }
 
   let parsedJson: unknown
   try {
     parsedJson = JSON.parse(rawJsonText)
   } catch {
-    throw new Error('Gemini returned malformed JSON for CV evaluation')
+    throw new Error(`Gemini returned malformed JSON (finishReason: ${finishReason})`)
   }
 
   const validated = CvEvalModelOutputSchema.parse(parsedJson)

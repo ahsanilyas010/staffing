@@ -36,13 +36,20 @@ export function stripCvPii(
   // Pakistan CNIC pattern (12345-1234567-1)
   text = text.replace(/\b\d{5}[-\s]?\d{7}[-\s]?\d\b/g, '[ID]')
 
-  // Phone numbers (international or local PK/general 10-15 digit sequences)
-  text = text.replace(/(?:\+?\d{1,3}[\s().-]*)?(?:\(?\d{2,4}\)?[\s().-]*){2,4}\d{3,4}/g, (match) => {
-    const digits = match.replace(/\D/g, '')
-    // Leave 4-digit years / year ranges (e.g. "2021 - 2024") untouched
-    if (digits.length < 9 || digits.length > 15) return match
-    return '[PHONE]'
-  })
+  // Phone numbers (international or local 9-15 digit sequences on a single line only —
+  // never cross line breaks and never redact sequences made entirely of 4-digit calendar years)
+  text = text.replace(
+    /(?:\+?\d{1,3}[ \t().-]*)?(?:\(?\d{2,4}\)?[ \t().-]*){2,4}\d{3,4}/g,
+    (match) => {
+      const digits = match.replace(/\D/g, '')
+      if (digits.length < 9 || digits.length > 15) return match
+      const groups = match.match(/\d+/g) ?? []
+      if (groups.length >= 2 && groups.every((g) => /^(?:19|20)\d{2}$/.test(g))) {
+        return match
+      }
+      return '[PHONE]'
+    }
+  )
 
   // Explicit street address lines (keep standalone city names for context)
   text = text.replace(
@@ -195,4 +202,16 @@ export function safeExternalHttpUrl(url: string | null | undefined): string {
   } catch {
     return '#'
   }
+}
+
+/**
+ * Escapes a value for CSV export and neutralizes Excel/Sheets formula injection
+ * on untrusted applicant text (names, preferred roles, filenames).
+ */
+export function csvEscapeCell(value: unknown): string {
+  let s = String(value ?? '')
+  if (/^[\t\r]*[=+\-@]/.test(s) || /^[\t\r]/.test(s)) {
+    s = `'${s}`
+  }
+  return `"${s.replace(/"/g, '""')}"`
 }

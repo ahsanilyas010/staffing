@@ -13,6 +13,7 @@ export const maxDuration = 60
 const BatchRequestSchema = z.object({
   mode: z.enum(['unscored', 'retry_failed', 'rescore_ids']).default('unscored'),
   candidateIds: z.array(z.string().uuid()).max(10).optional(),
+  excludeCandidateIds: z.array(z.string().uuid()).max(500).optional(),
   limit: z.number().int().min(1).max(10).default(4),
 })
 
@@ -119,14 +120,16 @@ export async function POST(request: NextRequest) {
     return Boolean(latest && latest.outcome === 'failed' && latest.cv_file_path === c.cv_file_path)
   }
 
+  const excluded = new Set(body.excludeCandidateIds ?? [])
+
   let queue: CandidateBatchRow[] = []
   if (body.mode === 'rescore_ids') {
     const wanted = new Set(body.candidateIds ?? [])
     queue = allWithCv.filter((c) => wanted.has(c.id)).slice(0, body.limit)
   } else if (body.mode === 'retry_failed') {
-    queue = allWithCv.filter(isFailed).slice(0, body.limit)
+    queue = allWithCv.filter((c) => !excluded.has(c.id) && isFailed(c)).slice(0, body.limit)
   } else {
-    queue = allWithCv.filter(isUnscored).slice(0, body.limit)
+    queue = allWithCv.filter((c) => !excluded.has(c.id) && isUnscored(c)).slice(0, body.limit)
   }
 
   const modelId = config.modelId
@@ -255,9 +258,9 @@ export async function POST(request: NextRequest) {
   const failed = results.filter((r) => r.outcome === 'failed').length
 
   const processedIds = new Set(results.map((r) => r.candidate_id))
-  const remainingUnscored = allWithCv.filter((c) => !processedIds.has(c.id) && isUnscored(c)).length
-  const remainingFailed =
-    allWithCv.filter((c) => !processedIds.has(c.id) && isFailed(c)).length + failed
+  const skipInRemaining = new Set([...excluded, ...processedIds])
+  const remainingUnscored = allWithCv.filter((c) => !skipInRemaining.has(c.id) && isUnscored(c)).length
+  const remainingFailed = allWithCv.filter((c) => !skipInRemaining.has(c.id) && isFailed(c)).length
 
   return NextResponse.json({
     processed: results.length,

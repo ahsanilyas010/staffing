@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { normalizePhone } from '@/lib/phone'
 import {
+  csvEscapeCell,
   findDuplicateCandidates,
   isSafeCvStoragePath,
   stripCvPii,
@@ -37,6 +38,35 @@ describe('stripCvPii', () => {
     expect(stripped).toContain('Telesales Executive')
     expect(stripped).toContain('2021 - 2024')
     expect(stripped).toContain('outbound US calls')
+  })
+
+  it('never treats job dates across line breaks or spaces as phone numbers', () => {
+    const raw = [
+      'Customer Support Executive',
+      '2019 - 2021',
+      '2022 - Present',
+      '2021 2022 2023 targets met consistently',
+      'Phone: 0300-1112233',
+    ].join('\n')
+
+    const stripped = stripCvPii(raw)
+    expect(stripped).toContain('2019 - 2021')
+    expect(stripped).toContain('2022 - Present')
+    expect(stripped).toContain('2021 2022 2023 targets met consistently')
+    expect(stripped).not.toContain('0300-1112233')
+    expect(stripped).toContain('[PHONE]')
+  })
+})
+
+describe('csvEscapeCell', () => {
+  it('neutralizes Excel/Sheets formula prefixes while preserving safe values', () => {
+    expect(csvEscapeCell('=CMD|"/C calc"!A0')).toBe(`"'=CMD|""/C calc""!A0"`)
+    expect(csvEscapeCell('+SUM(A1:A2)')).toBe(`"'+SUM(A1:A2)"`)
+    expect(csvEscapeCell('-1+1')).toBe(`"'-1+1"`)
+    expect(csvEscapeCell('@HYPERLINK("http://evil")')).toBe(`"'@HYPERLINK(""http://evil"")"`)
+    expect(csvEscapeCell('\t=1+1')).toBe(`"'\t=1+1"`)
+    expect(csvEscapeCell('Senior Sales Rep')).toBe(`"Senior Sales Rep"`)
+    expect(csvEscapeCell(78.5)).toBe(`"78.5"`)
   })
 })
 
