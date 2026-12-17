@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import Link from 'next/link'
 import { formatDate, scoreColor, initials, cn } from '@/lib/utils'
 import { orLikeValue } from '@/lib/filters'
+import VoiceInviteButton from '@/components/VoiceInviteButton'
 import type { Candidate } from '@/lib/supabase/types'
 
 export const revalidate = 0
@@ -78,6 +79,7 @@ export default async function CandidatesPage({
               <th className="text-left px-4 py-3 font-semibold text-slate-600">Score</th>
               <th className="text-left px-4 py-3 font-semibold text-slate-600">Country</th>
               <th className="text-left px-4 py-3 font-semibold text-slate-600">Applied</th>
+              <th className="text-right px-4 py-3 font-semibold text-slate-600">Voice Screen</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -118,11 +120,20 @@ export default async function CandidatesPage({
                 </td>
                 <td className="px-4 py-3 text-slate-600">{c.country ?? '—'}</td>
                 <td className="px-4 py-3 text-slate-500">{formatDate(c.created_at)}</td>
+                <td className="px-4 py-3 text-right">
+                  <VoiceInviteButton
+                    candidateId={c.id}
+                    candidateName={`${c.first_name} ${c.last_name}`.trim()}
+                    candidateEmail={c.email}
+                    candidatePhone={c.phone}
+                    compact
+                  />
+                </td>
               </tr>
             ))}
             {(!candidates || candidates.length === 0) && (
               <tr>
-                <td colSpan={6} className="px-4 py-12 text-center text-slate-400">
+                <td colSpan={7} className="px-4 py-12 text-center text-slate-400">
                   No candidates found
                 </td>
               </tr>
