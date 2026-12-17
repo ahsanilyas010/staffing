@@ -1,41 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireClientUser } from '@/lib/auth/guards'
+import { requireHrAccess } from '@/lib/auth/guards'
+import { isClientAnswer, isUuid } from '@/lib/clients'
 
-const CLIENT_RESPONSES = ['client_approved', 'client_rejected', 'interview_requested'] as const
-type ClientResponse = (typeof CLIENT_RESPONSES)[number]
-
-function isClientResponse(value: unknown): value is ClientResponse {
-  return typeof value === 'string' && (CLIENT_RESPONSES as readonly string[]).includes(value)
-}
-
-// Called from the client portal: a client responds to a candidate HR submitted.
+// HR records the client's answer about a candidate they put forward.
+// (Clients answering for themselves comes with the client portal.)
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
-  const access = await requireClientUser()
+  const access = await requireHrAccess('write')
   if (!access.ok) return access.response
-  const { supabase, clientIds } = access
+  const { supabase } = access
+
+  if (!isUuid(params.id)) return NextResponse.json({ error: 'Candidate submission not found' }, { status: 404 })
 
   const body = await request.json().catch(() => null)
   const status: unknown = body?.status
-  // A client may only set these three. 'placed' and 'submitted' are set by HR.
-  if (!isClientResponse(status)) {
+  // 'placed' is set by placing the candidate, 'submitted' by putting them forward.
+  if (!isClientAnswer(status)) {
     return NextResponse.json({ error: 'status must be client_approved, client_rejected or interview_requested' }, { status: 400 })
   }
 
-  // The submission must belong to a requisition of one of this login's own clients.
-  const { data: submission } = await supabase
-    .from('requisition_candidates')
-    .select('id, status, requisitions!inner(client_id)')
-    .eq('id', params.id)
-    .maybeSingle()
-
-  const ownerClientId = (submission as any)?.requisitions?.client_id as string | undefined
-  if (!submission || !ownerClientId || !clientIds.includes(ownerClientId)) {
-    return NextResponse.json({ error: 'Candidate submission not found' }, { status: 404 })
-  }
-  if (submission.status === 'placed') {
-    return NextResponse.json({ error: 'This candidate is already placed' }, { status: 409 })
-  }
-
+  // The status filter keeps a placed candidate placed.
   const { data: updated, error } = await supabase
     .from('requisition_candidates')
     .update({ status, responded_at: new Date().toISOString() })
@@ -44,8 +27,14 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     .select('id')
 
   if (error) return NextResponse.json({ error: error.message }, { status: 400 })
-  if (!updated || updated.length === 0) {
-    return NextResponse.json({ error: 'Response was not saved. Refresh and try again.' }, { status: 409 })
+  if (!updated?.length) {
+    const { data: current } = await supabase
+      .from('requisition_candidates')
+      .select('status')
+      .eq('id', params.id)
+      .maybeSingle()
+    if (!current) return NextResponse.json({ error: 'Candidate submission not found' }, { status: 404 })
+    return NextResponse.json({ error: 'This candidate is already placed' }, { status: 409 })
   }
 
   return NextResponse.json({ ok: true })
