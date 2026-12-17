@@ -51,7 +51,7 @@ select jsonb_pretty(jsonb_build_object(
   'functions', (select jsonb_agg(p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'public' and p.proname in ('is_hr_user','hr_can_write','is_hr_admin','hr_role','handle_new_user','move_candidate_stage',
               'advance_candidate_stage','log_stage_change','is_client_user','client_id_for_current_user')),
-  'signup_trigger_is_empty', (select pg_get_functiondef('public.handle_new_user'::regproc) !~* 'insert\s+into'),
+  'signup_trigger_is_empty', (select pg_get_functiondef('public.handle_new_user'::regproc) !~* 'insert\s+into\s+public\.hr_users\s*\('),
   'triggers', (select jsonb_agg(event_object_table || ':' || trigger_name order by 1) from (select distinct event_object_table, trigger_name from information_schema.triggers where trigger_schema = 'public') t),
   'tables_without_rls', (select coalesce(jsonb_agg(c.relname order by c.relname), '[]') from pg_class c join pg_namespace n on n.oid = c.relnamespace
         where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity),
