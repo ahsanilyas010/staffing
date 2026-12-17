@@ -36,6 +36,29 @@ export function stripCvPii(
   // Pakistan CNIC pattern (12345-1234567-1)
   text = text.replace(/\b\d{5}[-\s]?\d{7}[-\s]?\d\b/g, '[ID]')
 
+  // Protect date expressions (year ranges & month-year hyphen/dot dates) before
+  // phone redaction so:
+  //   1. "01-2019 - 12-2021" / "2019-01 - 2021-12" / "01.2019 - 12.2021" stay intact.
+  //   2. A phone number sitting right after a year range on the same line
+  //      ("2019 - 2021 0300-1112233") does not merge with the years into >15 digits
+  //      and escape phone redaction.
+  const protectedDates: string[] = []
+  const stashDate = (match: string) => {
+    const idx = protectedDates.push(match) - 1
+    return `\uE000DATE_${idx}\uE001`
+  }
+
+  // Month-year dates with hyphens or dots (e.g. 01-2019, 2019-01, 01.2019, 2019.01)
+  text = text.replace(
+    /\b(?:(?:0?[1-9]|1[0-2])[-.](?:19|20)\d{2}|(?:19|20)\d{2}[-.](?:0?[1-9]|1[0-2]))\b/g,
+    stashDate
+  )
+  // Year ranges (e.g. 2019 - 2021, 2022 - Present)
+  text = text.replace(
+    /\b(?:19|20)\d{2}[ \t]*[-–—][ \t]*(?:(?:19|20)\d{2}|present|current|now)\b/gi,
+    stashDate
+  )
+
   // Phone numbers (international or local 9-15 digit sequences on a single line only —
   // never cross line breaks and never redact sequences made entirely of 4-digit calendar years)
   text = text.replace(
@@ -50,6 +73,9 @@ export function stripCvPii(
       return '[PHONE]'
     }
   )
+
+  // Restore protected date expressions
+  text = text.replace(/\uE000DATE_(\d+)\uE001/g, (_m, i) => protectedDates[Number(i)] ?? '')
 
   // Explicit street address lines (keep standalone city names for context)
   text = text.replace(
