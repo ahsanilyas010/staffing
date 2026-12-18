@@ -32,6 +32,7 @@ owner's computer, after a backup in `hrm_backups\2026-12-18\`.
 | `migrations/013_client_logins.sql` | Applied 2026-12-18 | Client portal logins: `client_users`, a `responded_by` column on `requisition_candidates`, and the functions `client_portal_overview()` and `client_respond()`. Needs 012 first. Changes no existing row. See "Applying 013". Checked after: the only new functions a login can run are `client_portal_overview` and `client_respond`; every existing table unchanged by count and content hash. |
 | `migrations/014_voice_screening.sql` | **Not applied.** | Build plan Step 4. Adds `screening_sessions`, `screening_answers`, and append-only `call_evaluations` for browser voice screening. Depends only on 001–007 + 010 (does not depend on 009, 011, 012, or 013). |
 | `migrations/014b_storage_screening_audio.sql` | **Not applied.** | Build plan Step 4. Private `screening-audio` bucket (5 MB limit, audio MIME types only, zero anon policies). |
+| `migrations/015_companies_and_outreach.sql` | **Not applied.** | Build plan Step 5. Creates its own 5 tables only (`companies` seeded with Assorted Staffing, `candidate_opt_outs` backfilled from Do Not Contact tags, `outreach_messages`, `hr_outreach_tasks`, and split-currency idempotent `usage_events`). Does not alter `011` or `014` (Step 6a adds `company_id` to all pre-015 tables together). Depends only on 001–008 + 010. |
 | `drafts/*.sql` | Not applied | Not migrations. See `drafts/README.md`. |
 
 When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
