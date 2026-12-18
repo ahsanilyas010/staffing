@@ -10,10 +10,14 @@ export type HrRole = 'admin' | 'recruiter' | 'hiring_manager' | 'viewer'
 //   admin = is_hr_admin()
 export type HrLevel = 'read' | 'write' | 'admin'
 
-const ALLOWED: Record<HrLevel, HrRole[]> = {
+const ALLOWED: Record<HrLevel, readonly HrRole[]> = {
   read: ['admin', 'recruiter', 'hiring_manager', 'viewer'],
   write: ['admin', 'recruiter', 'hiring_manager'],
   admin: ['admin'],
+}
+
+export function hasHrLevel(role: string | null | undefined, level: HrLevel): boolean {
+  return typeof role === 'string' && (ALLOWED[level] as readonly string[]).includes(role)
 }
 
 type Denied = { ok: false; response: NextResponse }
