@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  dbErrorStatus, isClientAnswer, isIsoDate, isRequisitionStatusHrCanSet, isUuid, optionalAmount,
+  dbErrorStatus, isClientAnswer, isIsoDate, isRequisitionStatusHrCanSet, isUuid, normalizeEmail, optionalAmount,
 } from '../clients'
+import { signInLink } from '../clientLogins'
 
 describe('optionalAmount', () => {
   it('treats an empty field as not given', () => {
@@ -49,5 +50,27 @@ describe('dbErrorStatus', () => {
     expect(dbErrorStatus({ code: '23505' })).toBe(409)
     expect(dbErrorStatus({ code: '22023' })).toBe(400)
     expect(dbErrorStatus({})).toBe(400)
+  })
+})
+
+describe('normalizeEmail', () => {
+  it('trims and lower-cases, the way the database stores a client login', () => {
+    expect(normalizeEmail('  Hiring.Manager@Acme.COM ')).toBe('hiring.manager@acme.com')
+  })
+  it('refuses anything that is not one address', () => {
+    for (const bad of ['', 'acme.com', 'a@b', 'a b@acme.com', 'a@acme.com, b@acme.com', null, 42, `${'x'.repeat(250)}@a.co`]) {
+      expect(normalizeEmail(bad)).toBeNull()
+    }
+  })
+})
+
+describe('signInLink', () => {
+  it('points at the accept page and keeps the token after the #, out of server logs', () => {
+    const url = new URL(signInLink('abc+/=123', 'invite'))
+    expect(url.pathname).toBe('/client/accept')
+    expect(url.search).toBe('')
+    const params = new URLSearchParams(url.hash.slice(1))
+    expect(params.get('token_hash')).toBe('abc+/=123')
+    expect(params.get('type')).toBe('invite')
   })
 })

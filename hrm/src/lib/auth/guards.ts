@@ -18,7 +18,7 @@ const ALLOWED: Record<HrLevel, HrRole[]> = {
 
 type Denied = { ok: false; response: NextResponse }
 type HrAllowed = { ok: true; supabase: SupabaseClient; user: User; role: HrRole }
-type ClientAllowed = { ok: true; supabase: SupabaseClient; user: User; clientIds: string[] }
+type SignedIn = { ok: true; supabase: SupabaseClient; user: User }
 
 function deny(status: 401 | 403, error: string): Denied {
   return { ok: false, response: NextResponse.json({ error }, { status }) }
@@ -47,16 +47,12 @@ export async function requireHrAccess(level: HrLevel): Promise<HrAllowed | Denie
   return { ok: true, supabase, user, role }
 }
 
-// For API routes that only a client portal user may call. Returns every client
-// the login belongs to. The caller still has to check that the record being
-// changed belongs to one of `clientIds`.
-export async function requireClientUser(): Promise<ClientAllowed | Denied> {
+// For the client portal's API routes. Any signed-in login gets through here;
+// what it may see or change is decided by the database function the route
+// calls (migration 013), which works out the caller's company from the login.
+// A client login has no table access at all, so there is nothing to check here.
+export async function requireSignedIn(): Promise<SignedIn | Denied> {
   const { supabase, user } = await signedInUser()
   if (!user) return deny(401, 'Unauthorized')
-
-  const { data: memberships } = await supabase.from('client_users').select('client_id').eq('auth_user_id', user.id)
-  const clientIds = (memberships ?? []).map((m) => m.client_id as string).filter(Boolean)
-  if (clientIds.length === 0) return deny(403, 'Forbidden')
-
-  return { ok: true, supabase, user, clientIds }
+  return { ok: true, supabase, user }
 }

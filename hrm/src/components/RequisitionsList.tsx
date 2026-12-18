@@ -50,11 +50,14 @@ async function errorFrom(res: Response): Promise<string> {
 export default function RequisitionsList({
   requisitions,
   clients,
+  answeredBy,
   defaultClientId,
   editable,
 }: {
   requisitions: Requisition[]
   clients: { id: string; name: string }[]
+  // submission id -> email of the login that gave the current answer
+  answeredBy: Record<string, string>
   defaultClientId: string
   editable: boolean
 }) {
@@ -267,6 +270,9 @@ export default function RequisitionsList({
                                 </Link>
                                 <span className="text-xs text-slate-500">{s.candidates?.preferred_role}</span>
                                 <span className={cn('badge', label.className)}>{label.label}</span>
+                                {answeredBy[s.id] && s.status !== 'submitted' && (
+                                  <span className="text-xs text-slate-400">answered by {answeredBy[s.id]}</span>
+                                )}
                                 <div className="ml-auto flex items-center gap-2">
                                   {editable && s.status !== 'placed' && (
                                     <>
