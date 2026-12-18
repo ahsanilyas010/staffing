@@ -12,12 +12,14 @@ const PUBLIC_PATHS = [
   '/offer',
   '/onboard',
   '/timesheet',
+  '/screen',
   '/api/apply',
   '/api/webhooks',
   '/api/schedule',
   '/api/offer',
   '/api/onboard',
   '/api/timesheet',
+  '/api/screen',
   '/api/jobs/run',
 ]
 

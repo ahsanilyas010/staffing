@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
   LayoutDashboard, Users, BarChart3, LogOut,
-  ClipboardCheck, Building2, HandCoins, Sparkles
+  ClipboardCheck, Building2, HandCoins, Sparkles, AudioLines
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { cn, initials } from '@/lib/utils'
@@ -14,9 +14,10 @@ import type { HrUser } from '@/lib/supabase/types'
 //   /jobs, /interviews (009), /slots (phase3), /offers, /onboarding (phase4),
 //   /bench, /timesheets (phase5 drafts).
 const nav = [
-  { href: '/pipeline',      label: 'Pipeline',            icon: LayoutDashboard },
-  { href: '/candidates',    label: 'Candidates',          icon: Users },
-  { href: '/screening/cvs', label: 'CV Ranking',          icon: Sparkles },
+  { href: '/pipeline',        label: 'Pipeline',            icon: LayoutDashboard },
+  { href: '/candidates',      label: 'Candidates',          icon: Users },
+  { href: '/screening/cvs',   label: 'CV Ranking',          icon: Sparkles },
+  { href: '/screening/voice', label: 'Voice Screening',     icon: AudioLines },
   { href: '/requirements',  label: 'Client Requirements', icon: Building2 },
   { href: '/clients',       label: 'Clients',             icon: Building2 },
   { href: '/requisitions',  label: 'Requisitions',        icon: ClipboardCheck },
