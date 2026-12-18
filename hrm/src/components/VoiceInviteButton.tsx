@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, Link2, Loader2, Mail, MessageSquare, Mic, X } from 'lucide-react'
+import { Check, Copy, Link2, Loader2, Mail, MessageSquare, Mic, Send, X } from 'lucide-react'
+import { countSmsSegments } from '@/lib/outreach/smsSegments'
 import { QUESTION_SET_VERSIONS } from '@/lib/screening/voiceQuestions'
 import type { BpoRoleId } from '@/lib/screening/voiceRubrics'
 import { cn } from '@/lib/utils'
@@ -42,6 +43,9 @@ export default function VoiceInviteButton({
   const [error, setError] = useState<string | null>(null)
   const [invite, setInvite] = useState<CreatedInvite | null>(null)
   const [copiedKey, setCopiedKey] = useState<'link' | 'whatsapp' | null>(null)
+  const [dispatching, setDispatching] = useState(false)
+  const [dispatchNotice, setDispatchNotice] = useState<string | null>(null)
+  const [dispatchWarning, setDispatchWarning] = useState<string | null>(null)
 
   useEffect(() => {
     const el = dialogRef.current
@@ -61,6 +65,8 @@ export default function VoiceInviteButton({
     setError(null)
     setInvite(null)
     setCopiedKey(null)
+    setDispatchNotice(null)
+    setDispatchWarning(null)
     setOpen(true)
   }
 
@@ -106,6 +112,53 @@ export default function VoiceInviteButton({
   const whatsappDraft = invite
     ? `Hi ${firstName}, Assorted Staffing would like to invite you to a short 10-minute browser voice screening (works on phone or laptop, no app needed). Please open your private link within ${expiresInDays} days in a quiet spot:\n\n${invite.inviteUrl}\n\nInstructions are available in English and Urdu.`
     : ''
+
+  const smsPreviewInfo = invite
+    ? countSmsSegments(`${whatsappDraft}\n\nOpt out: https://hrm.assorted.group/opt-out/0000000000000000000000`)
+    : null
+
+  async function dispatchViaChannels() {
+    if (!invite) return
+    setDispatching(true)
+    setDispatchNotice(null)
+    setDispatchWarning(null)
+    try {
+      const res = await fetch('/api/outreach/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          candidateId,
+          applicationId: applicationId ?? null,
+          templateKey: 'voice_invite',
+          subject: 'Your Voice Screening Link — Assorted Staffing',
+          bodyText: whatsappDraft,
+          actionUrl: invite.inviteUrl,
+          taskTitle: `Send voice screening invite to ${candidateName}`,
+        }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (json.quietHoursWarning) {
+        setDispatchWarning(json.quietHoursWarning as string)
+      }
+      if (!res.ok) {
+        setDispatchNotice(json.error ?? 'Could not dispatch invite')
+        return
+      }
+      if (json.status === 'manual_task') {
+        setDispatchNotice('Added to HR Manual Outreach Tasks (automated channels unavailable).')
+      } else if (json.status === 'accepted') {
+        setDispatchNotice(
+          `Submitted via ${json.channel} (awaiting delivery confirmation${
+            json.smsSegments ? `, ${json.smsSegments} SMS segment(s)` : ''
+          }).`
+        )
+      } else {
+        setDispatchNotice(`Sent via ${json.channel}.`)
+      }
+    } finally {
+      setDispatching(false)
+    }
+  }
 
   const mailtoHref =
     invite && candidateEmail
@@ -274,6 +327,38 @@ export default function VoiceInviteButton({
                   )}
                   {copiedKey === 'whatsapp' ? 'Copied Message' : 'Copy WhatsApp Text'}
                 </button>
+              </div>
+
+              <div className="space-y-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={dispatching}
+                  onClick={() => void dispatchViaChannels()}
+                  className="btn-ghost border border-brand-200 text-brand-700 hover:bg-brand-50 text-xs w-full justify-center"
+                >
+                  {dispatching ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" />
+                  )}
+                  Send via Company Channels (Auto-Fallback)
+                </button>
+                {smsPreviewInfo && (
+                  <p className="text-[11px] text-slate-400 text-center">
+                    If sent as SMS: {smsPreviewInfo.segments} segment(s) ({smsPreviewInfo.encoding})
+                    with one-click opt-out link
+                  </p>
+                )}
+                {dispatchWarning && (
+                  <p className="text-xs text-amber-800 bg-amber-50 rounded-lg px-3 py-2">
+                    {dispatchWarning}
+                  </p>
+                )}
+                {dispatchNotice && (
+                  <p className="text-xs text-slate-700 bg-slate-50 rounded-lg px-3 py-2">
+                    {dispatchNotice}
+                  </p>
+                )}
               </div>
 
               {(mailtoHref || candidatePhone) && (

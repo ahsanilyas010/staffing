@@ -8,12 +8,8 @@ import { runProbationReminders } from '@/lib/jobs/probationReminders'
 import { refreshCandidateEmbedding } from '@/lib/jobs/refreshEmbedding'
 import { runGenerateTimesheets } from '@/lib/jobs/generateTimesheets'
 import { createCall } from '@/lib/providers/voice'
-import { sendSms } from '@/lib/providers/sms'
-import { sendWhatsApp } from '@/lib/providers/whatsapp'
-import { sendEmail } from '@/lib/providers/email'
-import { t, type Lang } from '@/lib/copy'
 import { logActivity } from '@/lib/activity'
-import { safeEqual, textToHtml } from '@/lib/security'
+import { safeEqual } from '@/lib/security'
 import { normalizePhone } from '@/lib/phone'
 
 export const maxDuration = 60
@@ -87,49 +83,8 @@ async function processQueueJob(supabase: ReturnType<typeof createServiceClient>,
       break
     }
 
-    case 'message.dispatch': {
-      const { data: message } = await supabase
-        .from('outbound_messages')
-        .select('*, candidates(phone, email, first_name)')
-        .eq('id', job.payload.message_id)
-        .single()
-
-      if (!message) throw new Error('Message not found')
-      const candidate = (message as any).candidates
-      const lang: Lang = message.payload?.lang ?? 'en'
-      const text = t(lang, message.template_key, message.payload ?? {})
-
-      try {
-        let providerId = ''
-        if (message.channel === 'sms') {
-          const to = normalizePhone(candidate?.phone)
-          if (!to) throw new Error('Candidate has no usable phone number')
-          const r = await sendSms(to, text)
-          providerId = r.sid
-        } else if (message.channel === 'whatsapp') {
-          const to = normalizePhone(candidate?.phone)
-          if (!to) throw new Error('Candidate has no usable phone number')
-          const r = await sendWhatsApp(to, text)
-          providerId = r.sid
-        } else if (message.channel === 'email') {
-          // `text` is plain text built from stored values. Escape it for the HTML
-          // body. SMS and WhatsApp above send it as plain text, unescaped.
-          const r = await sendEmail({ to: candidate.email, subject: message.payload?.subject ?? 'Assorted Group', html: textToHtml(text) })
-          providerId = r.id
-        }
-        await supabase
-          .from('outbound_messages')
-          .update({ status: 'sent', sent_at: new Date().toISOString(), provider_id: providerId })
-          .eq('id', message.id)
-      } catch (err) {
-        await supabase
-          .from('outbound_messages')
-          .update({ status: 'failed', error: (err as Error).message })
-          .eq('id', message.id)
-      }
-      break
-    }
-
+    // Legacy `message.dispatch` / `outbound_messages` removed in Step 5 so
+    // there is strictly one messaging pipeline (`src/lib/outreach/dispatcher.ts`).
     default:
       throw new Error(`Unknown job_type: ${job.job_type}`)
   }
@@ -147,20 +102,6 @@ export async function POST(request: NextRequest) {
   const supabase = createServiceClient()
 
   const dispatchResult = await runScreeningDispatch(supabase)
-
-  const { data: queuedMessages } = await supabase
-    .from('outbound_messages')
-    .select('id')
-    .eq('status', 'queued')
-    .lte('scheduled_for', new Date().toISOString())
-    .limit(50)
-
-  for (const msg of queuedMessages ?? []) {
-    await supabase.from('jobs_queue').insert({
-      job_type: 'message.dispatch',
-      payload: { message_id: msg.id },
-    })
-  }
 
   const { data: pendingJobs } = await supabase
     .from('jobs_queue')

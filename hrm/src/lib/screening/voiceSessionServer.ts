@@ -6,6 +6,8 @@
 //   • POST /api/screening/voice/evaluate (HR "Evaluate pending" and manual re-run)
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { ASSORTED_COMPANY_ID } from '@/lib/company/defaultCompany'
+import { recordUsageEvent } from '@/lib/metering/usageLedger'
 import {
   evaluateVoiceSession,
   getVoiceEvaluatorConfig,
@@ -313,6 +315,20 @@ export async function runVoiceSessionEvaluation(
         evaluated_at: new Date().toISOString(),
       })
       .eq('id', session.id)
+
+    // Idempotent billable usage record keyed by screening session so re-running
+    // evaluation or clicking "Evaluate pending" twice never double-bills.
+    await recordUsageEvent(serviceSupabase, {
+      companyId: ASSORTED_COMPANY_ID,
+      eventType: 'voice_screen',
+      referenceKey: `voice_session:${session.id}`,
+      quantity: 1,
+      provider: 'gemini',
+      modelOrChannel: evalResult.modelId,
+      referenceType: 'screening_session',
+      referenceId: session.id,
+      createdBy: params.evaluatedBy,
+    })
 
     return {
       sessionId: session.id,

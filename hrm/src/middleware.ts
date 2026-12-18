@@ -13,6 +13,7 @@ const PUBLIC_PATHS = [
   '/onboard',
   '/timesheet',
   '/screen',
+  '/opt-out',
   '/api/apply',
   '/api/webhooks',
   '/api/schedule',
@@ -20,6 +21,7 @@ const PUBLIC_PATHS = [
   '/api/onboard',
   '/api/timesheet',
   '/api/screen',
+  '/api/opt-out',
   '/api/cron/voice-retention',
   '/api/jobs/run',
 ]
