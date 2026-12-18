@@ -2,30 +2,26 @@
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
-  LayoutDashboard, Users, Briefcase, Mic2, BarChart3, LogOut,
-  CalendarClock, FileSignature, ClipboardCheck, Building2, ListChecks,
-  UserSearch, HandCoins, Clock, Sparkles
+  LayoutDashboard, Users, BarChart3, LogOut,
+  ClipboardCheck, Building2, HandCoins, Sparkles
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { cn, initials } from '@/lib/utils'
 import type { HrUser } from '@/lib/supabase/types'
 
+// Only show pages backed by live / approved modules.
+// Hidden until their migrations go live (pages remain in the codebase):
+//   /jobs, /interviews (009), /slots (phase3), /offers, /onboarding (phase4),
+//   /bench, /timesheets (phase5 drafts).
 const nav = [
-  { href: '/pipeline',      label: 'Pipeline',      icon: LayoutDashboard },
-  { href: '/candidates',    label: 'Candidates',    icon: Users },
-  { href: '/screening/cvs', label: 'CV Ranking',    icon: Sparkles },
+  { href: '/pipeline',      label: 'Pipeline',            icon: LayoutDashboard },
+  { href: '/candidates',    label: 'Candidates',          icon: Users },
+  { href: '/screening/cvs', label: 'CV Ranking',          icon: Sparkles },
   { href: '/requirements',  label: 'Client Requirements', icon: Building2 },
-  { href: '/jobs',          label: 'Jobs',          icon: Briefcase },
-  { href: '/interviews',    label: 'Interviews',    icon: Mic2 },
-  { href: '/slots',         label: 'Interview Slots', icon: CalendarClock },
-  { href: '/offers',        label: 'Offers',        icon: FileSignature },
-  { href: '/onboarding',    label: 'Onboarding',    icon: ListChecks },
-  { href: '/clients',       label: 'Clients',       icon: Building2 },
-  { href: '/requisitions',  label: 'Requisitions',  icon: ClipboardCheck },
-  { href: '/bench',         label: 'Bench',         icon: UserSearch },
-  { href: '/placements',    label: 'Placements',    icon: HandCoins },
-  { href: '/timesheets',    label: 'Timesheets',    icon: Clock },
-  { href: '/reports',       label: 'Reports',       icon: BarChart3 },
+  { href: '/clients',       label: 'Clients',             icon: Building2 },
+  { href: '/requisitions',  label: 'Requisitions',        icon: ClipboardCheck },
+  { href: '/placements',    label: 'Placements',          icon: HandCoins },
+  { href: '/reports',       label: 'Reports',             icon: BarChart3 },
 ]
 
 export default function Sidebar({
