@@ -11,7 +11,8 @@ Production state: 001 to 007 as reported from read-only checks on 2026-12-05;
 computer with the Supabase CLI, after a backup. Confirmed again on 2026-12-17
 with `checks/003_preflight_hiring_and_clients.sql`: PostgreSQL 17.12, 262
 candidates, 6 client requirements, 5 HR logins, 9 stages, none of the 009,
-011, 012 or draft tables present.
+011, 012 or draft tables present. 012 and 013 as run on 2026-12-18 from the
+owner's computer, after a backup in `hrm_backups\2026-12-18\`.
 
 | File | Production | Notes |
 |---|---|---|
@@ -27,8 +28,10 @@ candidates, 6 client requirements, 5 HR logins, 9 stages, none of the 009,
 | `migrations/009_phase1_hiring_foundation.sql` | **Not applied. Do not apply yet.** | Hiring module tables. Needs a rehearsal on a copy first. See "Before 009" below. |
 | `migrations/010_phone_e164_and_stage_moves.sql` | Applied 2026-12-16 | Build plan Step 2. Adds `candidates.phone_e164` (filled by Postgres), `move_candidate_stage()` and a trigger that keeps a candidate's stage equal to their application's. Applied before 009 on purpose. Changed no existing data. Checked after: of 262 candidates 253 have a usable number, 3 have one that cannot be read and 6 have none; signed-in users can no longer run the old `advance_candidate_stage()`; drift 0. |
 | `migrations/011_cv_evaluations.sql` | **Not applied.** | Build plan Step 3. Append-only `cv_evaluations` table for structured CV ranking. Depends only on 001–007 (can be applied before 009). |
-| `migrations/012_clients.sql` | **Not applied.** | Clients module, HR side only: `clients`, `requisitions`, `requisition_candidates`, `placements`, a `converted_client_id` column on `client_requirements`, and the functions `convert_requirement()` and `place_candidate()`. Depends only on 001 to 008 (does **not** need 009 or 011). Changes no existing row. See "Applying 012". |
-| `migrations/013_client_logins.sql` | **Not applied.** | Client portal logins: `client_users`, a `responded_by` column on `requisition_candidates`, and the functions `client_portal_overview()` and `client_respond()`. Needs 012 first. Changes no existing row. See "Applying 013". |
+| `migrations/012_clients.sql` | Applied 2026-12-18 | Clients module, HR side only: `clients`, `requisitions`, `requisition_candidates`, `placements`, a `converted_client_id` column on `client_requirements`, and the functions `convert_requirement()` and `place_candidate()`. Depends only on 001 to 008 (does **not** need 009 or 011). Changes no existing row. See "Applying 012". Checked after: four new empty tables, row level security on, three policies each; every existing table had the same row count and content hash as before. |
+| `migrations/013_client_logins.sql` | Applied 2026-12-18 | Client portal logins: `client_users`, a `responded_by` column on `requisition_candidates`, and the functions `client_portal_overview()` and `client_respond()`. Needs 012 first. Changes no existing row. See "Applying 013". Checked after: the only new functions a login can run are `client_portal_overview` and `client_respond`; every existing table unchanged by count and content hash. |
+| `migrations/014_voice_screening.sql` | **Not applied.** | Build plan Step 4. Adds `screening_sessions`, `screening_answers`, and append-only `call_evaluations` for browser voice screening. Depends only on 001–007 + 010 (does not depend on 009, 011, 012, or 013). |
+| `migrations/014b_storage_screening_audio.sql` | **Not applied.** | Build plan Step 4. Private `screening-audio` bucket (5 MB limit, audio MIME types only, zero anon policies). |
 | `drafts/*.sql` | Not applied | Not migrations. See `drafts/README.md`. |
 
 When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
@@ -61,7 +64,13 @@ bucket files, the outputs of each step, and the undo files
 (`handle_new_user_before.sql`, `applications_stage_before.csv`,
 `candidates_stage_before.csv`). It holds personal data. Never commit it.
 
-How it was done there (Supabase CLI 3.6, Docker running for the dumps):
+The 2026-12-18 backup (before 012 and 013) is in `hrm_backups\2026-12-18\`
+the same way: `schema.sql`, `data.sql`, `roles.sql`, the four SQL files as run
+(SHA-256 checked against `main`), and the output of every check. The `cvs`
+files were not copied again; neither file touches storage.
+
+How it was done there (Supabase CLI 3.6, Docker running for the dumps;
+`npx` fetched CLI 3.7.0 on 2026-12-18, same commands):
 
 - Three dumps with `supabase db dump`: the schema, the data
   (`--data-only --use-copy`) and the roles (`--role-only`).
