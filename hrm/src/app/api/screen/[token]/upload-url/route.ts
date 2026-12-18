@@ -2,15 +2,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { createServiceClient } from '@/lib/supabase/service'
 import {
-  buildAnswerStoragePath,
-  hashSessionToken,
+  buildAttemptStoragePath,
   isValidAudioExtension,
   MAX_AUDIO_ANSWER_BYTES,
   SCREENING_AUDIO_BUCKET,
 } from '@/lib/screening/audioSniff'
+import { loadScreeningSessionByToken } from '@/lib/screening/screenTokenAuth'
 import { VoiceTaskKeySchema } from '@/lib/screening/voiceSchemas'
-
-const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/
 
 const UploadUrlRequestSchema = z.object({
   taskKey: VoiceTaskKeySchema,
@@ -21,10 +19,6 @@ export async function POST(
   request: NextRequest,
   { params }: { params: { token: string } }
 ) {
-  if (!TOKEN_RE.test(params.token ?? '')) {
-    return NextResponse.json({ error: 'Invalid screening link' }, { status: 404 })
-  }
-
   let body: z.infer<typeof UploadUrlRequestSchema>
   try {
     body = UploadUrlRequestSchema.parse(await request.json())
@@ -33,29 +27,12 @@ export async function POST(
   }
 
   const supabase = createServiceClient()
-  const tokenHash = hashSessionToken(params.token)
-
-  const { data: session } = await supabase
-    .from('screening_sessions')
-    .select('id, status, expires_at, consented_at')
-    .eq('token_hash', tokenHash)
-    .maybeSingle()
-
-  if (!session) {
-    return NextResponse.json({ error: 'Screening link not found' }, { status: 404 })
-  }
-
-  if (session.status === 'withdrawn' || session.status === 'expired' || new Date(session.expires_at).getTime() < Date.now()) {
-    return NextResponse.json({ error: 'This screening link is no longer active.' }, { status: 410 })
-  }
-
-  if (session.status === 'submitted' || session.status === 'evaluated') {
-    return NextResponse.json({ error: 'This screening has already been submitted.' }, { status: 409 })
-  }
-
-  if (!session.consented_at) {
-    return NextResponse.json({ error: 'Please accept consent before recording.' }, { status: 403 })
-  }
+  const loaded = await loadScreeningSessionByToken(supabase, params.token, {
+    requireConsent: true,
+    rejectIfSubmitted: true,
+  })
+  if (!loaded.ok) return loaded.response
+  const { session } = loaded
 
   // Enforce one take per task: refuse if this task is already confirmed.
   const { data: existingAnswer } = await supabase
@@ -72,11 +49,13 @@ export async function POST(
     )
   }
 
-  const storagePath = buildAnswerStoragePath(session.id, body.taskKey, body.ext)
+  // Fresh unique path per attempt + upsert: false prevents a reused 2-hour signed
+  // upload URL from ever overwriting a previously confirmed recording.
+  const storagePath = buildAttemptStoragePath(session.id, body.taskKey, body.ext)
 
   const { data: signed, error: signErr } = await supabase.storage
     .from(SCREENING_AUDIO_BUCKET)
-    .createSignedUploadUrl(storagePath, { upsert: true })
+    .createSignedUploadUrl(storagePath, { upsert: false })
 
   if (signErr || !signed) {
     return NextResponse.json(

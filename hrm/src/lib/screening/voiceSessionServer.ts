@@ -13,6 +13,7 @@ import {
 } from '@/lib/providers/voiceEvaluator'
 import {
   SCREENING_AUDIO_BUCKET,
+  sha256Hex,
   sniffAudio,
 } from '@/lib/screening/audioSniff'
 import {
@@ -176,6 +177,12 @@ export async function runVoiceSessionEvaluation(
       }
 
       const buffer = Buffer.from(await blob.arrayBuffer())
+      const actualHash = sha256Hex(buffer)
+      if (row.file_hash && actualHash !== row.file_hash) {
+        throw new Error(
+          `Audio integrity mismatch for ${row.task_key}: storage file hash does not match confirmed upload`
+        )
+      }
       const sniffed = sniffAudio(buffer)
       audioInputs.push({
         taskKey: row.task_key,

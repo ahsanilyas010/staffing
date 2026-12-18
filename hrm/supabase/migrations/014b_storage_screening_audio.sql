@@ -16,6 +16,8 @@
 --   • Admins may delete expired recordings (e.g., 180-day retention).
 -- ============================================================
 
+begin;
+
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'screening-audio',
@@ -58,3 +60,5 @@ drop policy if exists "screening_audio_admin_delete" on storage.objects;
 create policy "screening_audio_admin_delete" on storage.objects
   for delete to authenticated
   using (bucket_id = 'screening-audio' and public.is_hr_admin());
+
+commit;

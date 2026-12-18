@@ -44,6 +44,7 @@ create table if not exists public.screening_sessions (
   hr_notes             text,
   hr_reviewed_by       uuid        references public.hr_users(id) on delete set null,
   hr_reviewed_at       timestamptz,
+  audio_purged_at      timestamptz,
   created_at           timestamptz not null default now(),
   updated_at           timestamptz not null default now()
 );
@@ -102,8 +103,13 @@ create policy "admin_delete_screening_sessions" on public.screening_sessions
   for delete to authenticated
   using (public.is_hr_admin());
 
-revoke all on public.screening_sessions from anon;
-grant select, insert, update, delete on public.screening_sessions to authenticated;
+revoke all on public.screening_sessions from anon, authenticated;
+grant select, insert, delete on public.screening_sessions to authenticated;
+-- Column-level UPDATE grant: HR writers may edit review columns only.
+-- Consent timestamps, consent_version, token_hash, candidate_id, role_track,
+-- question_set_version, and status remain immutable to authenticated writes.
+grant update (hr_rating, hr_criterion_scores, hr_notes, hr_reviewed_by, hr_reviewed_at)
+  on public.screening_sessions to authenticated;
 
 -- ────────────────────────────────────────────────────────────
 -- 2. SCREENING ANSWERS (one row per recorded task; append-only)

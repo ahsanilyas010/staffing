@@ -1,7 +1,7 @@
 // Server-side audio magic-byte validation and hashing.
 // Never trust browser-reported MIME types or filenames on unauthenticated uploads.
 
-import { createHash } from 'crypto'
+import { createHash, randomBytes } from 'crypto'
 
 export const SCREENING_AUDIO_BUCKET = 'screening-audio'
 
@@ -36,7 +36,6 @@ export function sniffAudio(bytes: Uint8Array): SniffedAudio | null {
 
   // ISO Base Media File Format (MP4 / M4A): "ftyp" at offset 4
   if (startsWith(bytes, [0x66, 0x74, 0x79, 0x70], 4)) {
-    // Check major brand at offset 8..11 for M4A vs generic MP4
     const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11])
     if (brand === 'M4A ' || brand === 'M4B ') {
       return { ext: 'm4a', mimeType: 'audio/mp4', geminiMimeType: 'audio/m4a' }
@@ -85,6 +84,29 @@ export function isValidAudioExtension(ext: string): ext is SniffedAudio['ext'] {
   return ['webm', 'mp4', 'm4a', 'ogg', 'wav', 'mp3', 'aac'].includes(ext)
 }
 
-export function buildAnswerStoragePath(sessionId: string, taskKey: string, ext: string): string {
-  return `sessions/${sessionId}/${taskKey}.${ext}`
+/**
+ * Generates a unique, non-overwritable storage path per upload attempt so a
+ * signed upload URL (valid 2 hours in Supabase Storage) can never replace a
+ * previously confirmed answer.
+ */
+export function buildAttemptStoragePath(
+  sessionId: string,
+  taskKey: string,
+  ext: string,
+  attemptId: string = randomBytes(8).toString('hex')
+): string {
+  return `sessions/${sessionId}/${taskKey}_${attemptId}.${ext}`
+}
+
+const ATTEMPT_SUFFIX_RE = /^[a-f0-9]{16}\.(webm|mp4|m4a|ogg|wav|mp3|aac)$/
+
+export function isValidAttemptStoragePath(
+  storagePath: string,
+  sessionId: string,
+  taskKey: string
+): boolean {
+  const prefix = `sessions/${sessionId}/${taskKey}_`
+  if (!storagePath.startsWith(prefix) || storagePath.includes('..')) return false
+  const tail = storagePath.slice(prefix.length)
+  return ATTEMPT_SUFFIX_RE.test(tail)
 }

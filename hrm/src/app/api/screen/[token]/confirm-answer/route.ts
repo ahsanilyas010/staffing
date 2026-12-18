@@ -2,17 +2,16 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { createServiceClient } from '@/lib/supabase/service'
 import {
-  hashSessionToken,
+  isValidAttemptStoragePath,
   MAX_AUDIO_ANSWER_BYTES,
   MIN_AUDIO_ANSWER_BYTES,
   SCREENING_AUDIO_BUCKET,
   sha256Hex,
   sniffAudio,
 } from '@/lib/screening/audioSniff'
+import { loadScreeningSessionByToken } from '@/lib/screening/screenTokenAuth'
 import { deriveAudioWarnings } from '@/lib/screening/voiceMetrics'
 import { VoiceTaskKeySchema } from '@/lib/screening/voiceSchemas'
-
-const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/
 
 const ConfirmAnswerSchema = z.object({
   taskKey: VoiceTaskKeySchema,
@@ -30,10 +29,6 @@ export async function POST(
   request: NextRequest,
   { params }: { params: { token: string } }
 ) {
-  if (!TOKEN_RE.test(params.token ?? '')) {
-    return NextResponse.json({ error: 'Invalid screening link' }, { status: 404 })
-  }
-
   let body: z.infer<typeof ConfirmAnswerSchema>
   try {
     body = ConfirmAnswerSchema.parse(await request.json())
@@ -42,37 +37,19 @@ export async function POST(
   }
 
   const supabase = createServiceClient()
-  const tokenHash = hashSessionToken(params.token)
+  const loaded = await loadScreeningSessionByToken(supabase, params.token, {
+    requireConsent: true,
+    rejectIfSubmitted: true,
+  })
+  if (!loaded.ok) return loaded.response
+  const { session } = loaded
 
-  const { data: session } = await supabase
-    .from('screening_sessions')
-    .select('id, status, expires_at, consented_at')
-    .eq('token_hash', tokenHash)
-    .maybeSingle()
-
-  if (!session) {
-    return NextResponse.json({ error: 'Screening link not found' }, { status: 404 })
-  }
-
-  if (session.status === 'withdrawn' || session.status === 'expired' || new Date(session.expires_at).getTime() < Date.now()) {
-    return NextResponse.json({ error: 'This screening link is no longer active.' }, { status: 410 })
-  }
-
-  if (session.status === 'submitted' || session.status === 'evaluated') {
-    return NextResponse.json({ error: 'This screening has already been submitted.' }, { status: 409 })
-  }
-
-  if (!session.consented_at) {
-    return NextResponse.json({ error: 'Consent is required first.' }, { status: 403 })
-  }
-
-  // Ensure the storage path strictly belongs to this session and task
-  const expectedPrefix = `sessions/${session.id}/${body.taskKey}.`
-  if (!body.storagePath.startsWith(expectedPrefix) || body.storagePath.includes('..')) {
+  // Ensure the storage path strictly matches this session, task, and random attempt format
+  if (!isValidAttemptStoragePath(body.storagePath, session.id, body.taskKey)) {
     return NextResponse.json({ error: 'Storage path does not match session task' }, { status: 400 })
   }
 
-  // Verify the uploaded file exists, check its real size, magic bytes, and compute SHA-256
+  // Verify the uploaded file exists, check real size & magic bytes, and compute SHA-256
   const { data: blob, error: dlErr } = await supabase.storage
     .from(SCREENING_AUDIO_BUCKET)
     .download(body.storagePath)
@@ -127,10 +104,9 @@ export async function POST(
 
   if (insertErr) {
     if (insertErr.code === '23505') {
-      return NextResponse.json(
-        { error: 'This task was already recorded.' },
-        { status: 409 }
-      )
+      // Remove duplicate unconfirmed upload so storage stays clean
+      await supabase.storage.from(SCREENING_AUDIO_BUCKET).remove([body.storagePath])
+      return NextResponse.json({ error: 'This task was already recorded.' }, { status: 409 })
     }
     return NextResponse.json({ error: 'Could not save answer record.' }, { status: 500 })
   }

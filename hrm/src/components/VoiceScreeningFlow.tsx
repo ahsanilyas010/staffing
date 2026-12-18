@@ -154,14 +154,15 @@ export default function VoiceScreeningFlow({ token }: { token: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token])
 
-  // Clean up mic stream, timers, and speech synthesis on unmount
+  // Clean up mic stream and timers on unmount
   useEffect(() => {
     return () => {
       clearTimer()
       recorderRef.current?.abort()
       streamRef.current?.getTracks().forEach((t) => t.stop())
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel()
+      if (clipAudioRef.current) {
+        clipAudioRef.current.pause()
+        clipAudioRef.current = null
       }
     }
   }, [clearTimer])
@@ -342,7 +343,6 @@ export default function VoiceScreeningFlow({ token }: { token: string }) {
 
         const putRes = await fetch(urlJson.signedUrl, {
           method: 'PUT',
-          headers: { 'x-upsert': 'true' },
           body: formData,
         })
         if (!putRes.ok) {
@@ -463,6 +463,16 @@ export default function VoiceScreeningFlow({ token }: { token: string }) {
 
   function playCustomerClipOnce(task: CandidateFacingTask) {
     if (!task.audioClip || clipPlayedOnce) return
+
+    if (!task.audioClip.signedUrl) {
+      setTaskError(
+        lang === 'ur'
+          ? 'کسٹمر کی آڈیو کلپ ابھی دستیاب نہیں ہے۔ براہ کرم آگے بڑھنے سے پہلے HR سے رابطہ کریں۔'
+          : 'The recorded customer audio clip is not uploaded yet. Please notify HR before continuing.'
+      )
+      return
+    }
+
     setClipPlayedOnce(true)
     setTaskPhase('playing_clip')
     setTaskError(null)
@@ -471,41 +481,19 @@ export default function VoiceScreeningFlow({ token }: { token: string }) {
       startPrepCountdown(task, task.thinkingSeconds || 5)
     }
 
-    if (task.audioClip.signedUrl) {
-      const audio = new Audio(task.audioClip.signedUrl)
-      clipAudioRef.current = audio
-      audio.onended = afterClipEnds
-      audio.onerror = () => {
-        setTaskError('Could not play the audio clip. Please check your volume and try again.')
-        setClipPlayedOnce(false)
-        setTaskPhase('ready')
-      }
-      void audio.play().catch(() => {
-        setTaskError('Tap Play again to allow audio playback in your browser.')
-        setClipPlayedOnce(false)
-        setTaskPhase('ready')
-      })
-      return
+    const audio = new Audio(task.audioClip.signedUrl)
+    clipAudioRef.current = audio
+    audio.onended = afterClipEnds
+    audio.onerror = () => {
+      setTaskError('Could not play the audio clip. Please check your volume and try again.')
+      setClipPlayedOnce(false)
+      setTaskPhase('ready')
     }
-
-    // Fallback: browser Web Speech API plays the exact customer script once
-    // when studio/HR audio files have not been uploaded to the bucket yet.
-    if (
-      task.audioClip.ttsFallbackScript &&
-      typeof window !== 'undefined' &&
-      'speechSynthesis' in window
-    ) {
-      window.speechSynthesis.cancel()
-      const utterance = new SpeechSynthesisUtterance(task.audioClip.ttsFallbackScript)
-      utterance.lang = 'en-US'
-      utterance.rate = 0.98
-      utterance.onend = afterClipEnds
-      utterance.onerror = afterClipEnds
-      window.speechSynthesis.speak(utterance)
-      return
-    }
-
-    afterClipEnds()
+    void audio.play().catch(() => {
+      setTaskError('Tap Play again to allow audio playback in your browser.')
+      setClipPlayedOnce(false)
+      setTaskPhase('ready')
+    })
   }
 
   function enterTasksFromSetup() {

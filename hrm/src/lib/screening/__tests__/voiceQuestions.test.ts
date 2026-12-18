@@ -35,7 +35,7 @@ describe('voiceQuestions', () => {
     }
   })
 
-  it('omits ttsFallbackScript when a signed bucket audio clip URL is provided', () => {
+  it('exposes only signed bucket clip URLs and never leaks raw clip scripts to candidates', () => {
     const set = getQuestionSet('v1-set-a')
     const tasksWithClip = buildCandidateFacingTasks(set, {
       listening: 'https://storage.example.com/signed-listening.mp3',
@@ -44,10 +44,8 @@ describe('voiceQuestions', () => {
     const objection = tasksWithClip.find((t) => t.key === 'objection')
 
     expect(listening?.audioClip?.signedUrl).toBe('https://storage.example.com/signed-listening.mp3')
-    expect(listening?.audioClip?.ttsFallbackScript).toBeNull()
-
     expect(objection?.audioClip?.signedUrl).toBeNull()
-    expect(objection?.audioClip?.ttsFallbackScript).toBeTruthy()
+    expect(JSON.stringify(tasksWithClip)).not.toContain('David Miller')
   })
 
   it('provides English and Urdu consent copy and deterministic set rotation by seed', () => {

@@ -20,6 +20,7 @@ const PUBLIC_PATHS = [
   '/api/onboard',
   '/api/timesheet',
   '/api/screen',
+  '/api/cron/voice-retention',
   '/api/jobs/run',
 ]
 

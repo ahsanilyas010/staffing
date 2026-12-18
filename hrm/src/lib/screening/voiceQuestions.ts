@@ -2,9 +2,9 @@
 // consent wording, product cards, read-aloud passages, and customer/objection scripts.
 //
 // Bucket clip paths follow: `prompts/<questionSetVersion>/<taskKey>.mp3`
-// When a studio/HR recording exists in the private `screening-audio` bucket,
-// the server serves a short-lived signed URL. Until clips are uploaded, the
-// candidate UI falls back to browser speech synthesis playing the exact script once.
+// Pre-recorded audio clips in the private `screening-audio` bucket are REQUIRED
+// before piloting so every candidate hears the exact same audio across Android
+// and iPhone (no uneven browser text-to-speech fallback).
 
 export const CONSENT_VERSION = 'voice-consent-v1'
 export const RETENTION_DAYS_DEFAULT = 180
@@ -217,7 +217,7 @@ export const VOICE_QUESTION_SETS: Record<string, VoiceQuestionSet> = {
         maxDurationSeconds: 90,
         audioClip: {
           storagePath: 'prompts/v1-set-a/listening.mp3',
-          speakerLabel: 'Customer (David Miller, US)',
+          speakerLabel: 'Customer Call (US)',
           durationApproxSeconds: 28,
           hideScriptFromCandidate: true,
           script:
@@ -339,7 +339,7 @@ export const VOICE_QUESTION_SETS: Record<string, VoiceQuestionSet> = {
         maxDurationSeconds: 90,
         audioClip: {
           storagePath: 'prompts/v1-set-b/listening.mp3',
-          speakerLabel: 'Customer (Claire Bennett, UK)',
+          speakerLabel: 'Customer Call (UK)',
           durationApproxSeconds: 27,
           hideScriptFromCandidate: true,
           script:
@@ -461,7 +461,7 @@ export const VOICE_QUESTION_SETS: Record<string, VoiceQuestionSet> = {
         maxDurationSeconds: 90,
         audioClip: {
           storagePath: 'prompts/v1-set-c/listening.mp3',
-          speakerLabel: 'Customer (Marcus Reed, US)',
+          speakerLabel: 'Customer Call (US)',
           durationApproxSeconds: 28,
           hideScriptFromCandidate: true,
           script:
@@ -568,8 +568,6 @@ export interface CandidateFacingTask {
     signedUrl: string | null
     speakerLabel: string
     durationApproxSeconds: number
-    /** Only supplied when no bucket audio clip exists yet, for browser TTS playback (never displayed visually). */
-    ttsFallbackScript: string | null
   }
 }
 
@@ -598,7 +596,6 @@ export function buildCandidateFacingTasks(
           signedUrl: signedClipUrls[task.key] ?? null,
           speakerLabel: task.audioClip.speakerLabel,
           durationApproxSeconds: task.audioClip.durationApproxSeconds,
-          ttsFallbackScript: signedClipUrls[task.key] ? null : task.audioClip.script,
         }
       : undefined,
   }))
