@@ -20,11 +20,16 @@ export default async function RequisitionsPage({ searchParams }: { searchParams:
 
   if (isUuid(searchParams.client)) query = query.eq('client_id', searchParams.client)
 
-  const [{ data: requisitions, error }, { data: clients }, { data: role }] = await Promise.all([
+  const [{ data: requisitions, error }, { data: clients }, { data: role }, { data: answers }] = await Promise.all([
     query,
     supabase.from('clients').select('id, name').order('name'),
     supabase.rpc('hr_role'),
+    // Who gave each answer (the client in the portal, or a member of staff)
+    // comes with migration 013. Asked for on its own so that this page still
+    // loads before 013 is applied: the query then fails and nothing is shown.
+    supabase.from('requisition_candidates').select('id, responded_by').not('responded_by', 'is', null),
   ])
+  const answeredBy = Object.fromEntries((answers ?? []).map((a) => [a.id as string, a.responded_by as string]))
 
   return (
     <div className="space-y-6">
@@ -42,6 +47,7 @@ export default async function RequisitionsPage({ searchParams }: { searchParams:
       <RequisitionsList
         requisitions={(requisitions ?? []) as any}
         clients={clients ?? []}
+        answeredBy={answeredBy}
         defaultClientId={isUuid(searchParams.client) ? searchParams.client : ''}
         editable={canWrite((role as HrUserRole | null) ?? null)}
       />

@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireHrAccess } from '@/lib/auth/guards'
 import { isClientAnswer, isUuid } from '@/lib/clients'
 
-// HR records the client's answer about a candidate they put forward.
-// (Clients answering for themselves comes with the client portal.)
+// HR records the client's answer about a candidate they put forward, for a
+// client who answered by phone or email. Clients answering in the portal go
+// through /api/client/submissions/[id]/respond. Once migration 013 is
+// applied, the database also records which login gave the answer.
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
   const access = await requireHrAccess('write')
   if (!access.ok) return access.response

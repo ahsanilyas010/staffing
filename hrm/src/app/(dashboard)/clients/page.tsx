@@ -8,8 +8,11 @@ export const revalidate = 0
 export default async function ClientsPage() {
   const supabase = createClient()
 
-  const [{ data: clients, error }, { data: role }] = await Promise.all([
+  const [{ data: clients, error }, { data: logins }, { data: role }] = await Promise.all([
     supabase.from('clients').select('id, name, payroll_model, contacts').order('created_at', { ascending: false }),
+    // Portal logins come with migration 013. Before it is applied this query
+    // fails, logins is null, and the list simply leaves that column out.
+    supabase.from('client_users').select('id, client_id, email, created_at').order('created_at'),
     supabase.rpc('hr_role'),
   ])
 
@@ -27,7 +30,7 @@ export default async function ClientsPage() {
           Could not load clients: {error.message}
         </p>
       )}
-      <ClientsList clients={clients ?? []} editable={canWrite((role as HrUserRole | null) ?? null)} />
+      <ClientsList clients={clients ?? []} logins={logins} editable={canWrite((role as HrUserRole | null) ?? null)} />
     </div>
   )
 }

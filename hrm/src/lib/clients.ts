@@ -6,8 +6,8 @@ export const SUBMISSION_STATUSES = [
 ] as const
 export type SubmissionStatus = (typeof SUBMISSION_STATUSES)[number]
 
-// What the client can answer about a candidate put forward to them. HR records
-// it today; 'placed' is only ever set by place_candidate().
+// What the client can answer about a candidate put forward to them, in the
+// client portal or through HR. 'placed' is only ever set by place_candidate().
 export const CLIENT_ANSWERS = ['client_approved', 'interview_requested', 'client_rejected'] as const
 export type ClientAnswer = (typeof CLIENT_ANSWERS)[number]
 
@@ -38,6 +38,16 @@ export function isUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID_RE.test(value)
 }
 
+// An email address as it is stored for a client login: trimmed, lower case.
+// Null when it is not one. Deliberately simple: the sign-in service has the
+// final say on what it accepts.
+export function normalizeEmail(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const email = value.trim().toLowerCase()
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null
+  return email
+}
+
 // A calendar date as an <input type="date"> sends it.
 export function isIsoDate(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
@@ -52,8 +62,38 @@ export function optionalAmount(value: unknown): { ok: true; value: number | null
   return { ok: true, value: n }
 }
 
+// What client_portal_overview() (migration 013) returns for a client login.
+export interface ClientOverview {
+  client: { name: string }
+  requisitions: {
+    id: string
+    title: string
+    headcount: number
+    status: RequisitionStatus
+    placed: number
+    // id is the submission, the thing the client answers about
+    candidates: {
+      id: string
+      name: string
+      role: string | null
+      experience: string | null
+      skills: string[]
+      country: string | null
+      status: SubmissionStatus
+    }[]
+  }[]
+  placements: {
+    id: string
+    name: string
+    title: string
+    start_date: string
+    end_date: string | null
+    status: 'active' | 'ended' | 'terminated'
+  }[]
+}
+
 // The HTTP status for an error raised by the database (functions in
-// migration 012 and the table constraints).
+// migrations 012 and 013, and the table constraints).
 export function dbErrorStatus(error: { code?: string }): number {
   switch (error.code) {
     case '42501': return 403 // not allowed for this role

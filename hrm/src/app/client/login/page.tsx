@@ -57,6 +57,9 @@ export default function ClientLoginPage() {
             {loading ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
+        <p className="text-xs text-slate-400 mt-4">
+          No password yet, or forgot it? Ask your Assorted contact for a sign-in link.
+        </p>
       </div>
     </div>
   )

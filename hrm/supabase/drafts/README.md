@@ -11,17 +11,17 @@ tables do not work in production until the tables exist.
 |---|---|---|
 | `phase3_scheduling.sql` | `interview_slots`, booking trigger, 14 days of slots | Self-scheduling links, front-desk check-in, Interview Slots page |
 | `phase4_offers_onboarding.sql` | `offers`, `onboarding_items`, `employees` | Offer letters, onboarding uploads, employee records |
-| `phase5_staff_augmentation.sql` | `client_users`, `timesheets`, the client policies (its `clients`, `requisitions`, `requisition_candidates` and `placements` were replaced by `migrations/012_clients.sql`) | Timesheets, the client portal |
+| `phase5_staff_augmentation.sql` | `timesheets` and its client policies (its `clients`, `requisitions`, `requisition_candidates` and `placements` were replaced by `migrations/012_clients.sql`, its `client_users` by `migrations/013_client_logins.sql`) | Timesheets |
 | `phase5_bench_search.sql` | `candidate_embeddings`, `match_candidates()` | Bench search, requisition matching |
 
 All four need `migrations/009_phase1_hiring_foundation.sql` first.
 
 **Do not run `phase5_staff_augmentation.sql` as it stands, before or after
-012.** Its four HR tables have a different shape from the ones 012 creates
+012 or 013.** Its four HR tables have a different shape from the ones 012 creates
 (a requisition there needs a job; in 012 it has its own title), and its
 `create table if not exists` would skip them silently and then add client
-policies on top. Client portal logins and timesheets need new files written
-against the 012 tables.
+policies on top. Client portal logins are now `migrations/013_client_logins.sql`.
+Timesheets need a new file written against the 012 and 013 tables.
 
 ## What was fixed while they sat here
 
@@ -42,6 +42,10 @@ drafts were tested" in `../MIGRATIONS.md` for what that test did and did not
 cover.
 
 ## Known gaps, not fixed
+
+The client portal problems below were found in this draft and are not in
+`migrations/013_client_logins.sql`, which gives a client login no table
+access at all. They still apply to the draft's timesheet part.
 
 Found on 2026-12-17 by running the client portal and timesheet code against
 the phase 5 draft as different logins:

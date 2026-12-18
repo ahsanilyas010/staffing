@@ -14,8 +14,9 @@ export default async function DashboardLayout({ children }: { children: React.Re
     .eq('id', user.id)
     .maybeSingle()
 
-  // Logged in but not on the HR team: no dashboard access
-  if (!hrUser) redirect('/auth/signout?error=not_authorized')
+  // Logged in but not on the HR team: no dashboard access. /client shows a
+  // client login its portal and signs any other login out with an explanation.
+  if (!hrUser) redirect('/client')
 
   // Badge on "Client Requirements": leads nobody has picked up yet
   const { count: newRequirements } = await supabase

@@ -10,10 +10,11 @@
 -- Idempotent — safe to re-run
 --
 -- 2026-12-17: clients, requisitions, requisition_candidates and placements
--- now live in migrations/012_clients.sql, with a different shape. DO NOT RUN
--- THIS FILE before or after 012. What is still only here: client_users,
--- timesheets and the client policies, which need rewriting against the 012
--- tables first (see drafts/README.md, "Known gaps").
+-- now live in migrations/012_clients.sql, and client_users in
+-- migrations/013_client_logins.sql, each with a different shape. DO NOT RUN
+-- THIS FILE before or after 012 or 013. What is still only here: timesheets
+-- and their client policies, which need rewriting against those tables first
+-- (see drafts/README.md, "Known gaps").
 -- ============================================================
 
 create table if not exists public.clients (

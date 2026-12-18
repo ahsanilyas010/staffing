@@ -28,6 +28,7 @@ candidates, 6 client requirements, 5 HR logins, 9 stages, none of the 009,
 | `migrations/010_phone_e164_and_stage_moves.sql` | Applied 2026-12-16 | Build plan Step 2. Adds `candidates.phone_e164` (filled by Postgres), `move_candidate_stage()` and a trigger that keeps a candidate's stage equal to their application's. Applied before 009 on purpose. Changed no existing data. Checked after: of 262 candidates 253 have a usable number, 3 have one that cannot be read and 6 have none; signed-in users can no longer run the old `advance_candidate_stage()`; drift 0. |
 | `migrations/011_cv_evaluations.sql` | **Not applied.** | Build plan Step 3. Append-only `cv_evaluations` table for structured CV ranking. Depends only on 001–007 (can be applied before 009). |
 | `migrations/012_clients.sql` | **Not applied.** | Clients module, HR side only: `clients`, `requisitions`, `requisition_candidates`, `placements`, a `converted_client_id` column on `client_requirements`, and the functions `convert_requirement()` and `place_candidate()`. Depends only on 001 to 008 (does **not** need 009 or 011). Changes no existing row. See "Applying 012". |
+| `migrations/013_client_logins.sql` | **Not applied.** | Client portal logins: `client_users`, a `responded_by` column on `requisition_candidates`, and the functions `client_portal_overview()` and `client_respond()`. Needs 012 first. Changes no existing row. See "Applying 013". |
 | `drafts/*.sql` | Not applied | Not migrations. See `drafts/README.md`. |
 
 When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
@@ -172,6 +173,72 @@ Things to know:
 - The Step 4 plan also names a file 012. Whichever is merged second takes the
   next free number; the files do not depend on each other.
 
+## Applying 013
+
+013 lets a person at a client company sign in at `/client`, see the
+candidates put forward to their company and answer about each one (approve,
+ask for an interview, pass). Staff create the login from the Clients page and
+get a one-time link to send to that person, who chooses their own password.
+
+How it is kept safe: a client login has **no access to any table**. Everything
+it sees or does goes through `client_portal_overview()` and
+`client_respond()`, which work out the company from the login itself and hand
+out a fixed list of fields. Supabase's Security Advisor will list these two
+functions as "security definer, executable by signed-in users". That is on
+purpose; each one checks the caller first.
+
+1. Back up first (rule 1).
+2. 012 must already be applied (see "Applying 012").
+3. Merge and deploy the app code that goes with 013 (the same pull request).
+   Until step 5 the Clients page simply has no "Portal logins" column, and
+   `/client` tells staff what it is and signs any other login out.
+4. Run `checks/004_before_client_logins.sql` (read-only, no personal data).
+   Expect `signup_trigger_is_empty` true, `tables_without_rls` empty,
+   `views` empty, `definer_functions_a_visitor_can_run` empty, the `cvs`
+   bucket private, and `logins.not_staff` 0. Any other login that is not
+   staff: find out whose it is before going on.
+5. Run `migrations/013_client_logins.sql` as one file (one transaction).
+6. Run check 004 again: `has_013` true, and the only new entries in
+   `definer_functions_a_login_can_run` are `client_portal_overview` and
+   `client_respond`.
+7. In Supabase, Authentication settings: "Allow new users to sign up" can stay
+   off (the app's server makes the logins). The link runs out after the
+   "Email OTP Expiration" time, one hour by default; it can be raised to at
+   most 24 hours to give clients a day to open it.
+8. Try it once: make a login for a test client with a second email address of
+   your own, open the link in a private window, set a password, check the
+   portal, then remove the login.
+
+To undo before any client login is made: drop `client_respond()`,
+`client_portal_overview()`, the trigger `trg_requisition_candidates_stamp_answer`
+and its function, the column `requisition_candidates.responded_by` and the
+table `client_users`. After real logins exist, remove them in the app first.
+
+Things to know:
+
+- One login belongs to one client company. Someone who works with two of our
+  clients needs a login (an email address) for each.
+- What a client sees: their company name; for each request the title,
+  headcount, how many are placed and its status; for each candidate put
+  forward the first name and the first letter of the surname (the full name
+  once placed), preferred role, experience, skills, country and status; the
+  people placed with them, with dates. Never an email address, phone number,
+  CV, salary expectation, pay or bill rate, note, score, or anything of
+  another company.
+- The link is shown once, on the Clients page. Staff send it themselves
+  (email, WhatsApp); Supabase sends no email for it, so its email templates
+  and sending limits do not matter here. It works once. Making a new link
+  cancels the one before. For a login that already has a password, "New
+  sign-in link" is a password reset, and setting a new password signs that
+  login out in its other browsers.
+- "Remove" deletes the login in Supabase Auth. The person is signed out on
+  their next page. Their answers stay, with their email address.
+- Who gave each answer is kept in `requisition_candidates.responded_by`, set
+  by the database from the login's email, for answers given in the portal and
+  answers staff record for the client.
+- Clients approving timesheets is not part of this. That old route was
+  removed; it comes back with timesheets.
+
 ## Before 009
 
 1. `oneoff/2026-12_reconcile_stage_drift.sql` was run on 2026-12-16 and 010
@@ -209,6 +276,37 @@ reconcile script, 010) and filled with invented rows to the production counts
   stages and 13 paused jobs.
 
 Not tested: a copy of the real production data, and real Supabase sign-in.
+
+## How 013 was tested
+
+On 2026-12-18, on the same local PostgreSQL 17.12 database with 012 applied,
+and then with the real Supabase sign-in server: GoTrue v2.200.0 taken from
+Supabase's own `supabase/gotrue` image, which created its own `auth` tables,
+with PostgREST and the app in a real browser in front of it.
+
+- 013 was run three times: no error, and a checksum of every existing table
+  was the same before and after.
+- 17 checks as different logins: a login with no role sees nothing and cannot
+  give itself access; a viewer cannot add a login; a staff login cannot be
+  made a client login; one login, one client; nobody can edit or delete a
+  login through the API; the client sees its own company only, with exactly
+  the fields listed above and no email, phone, rate or other company in it;
+  a client login reads no table and no file; it can answer about its own
+  candidates only, never set `placed`, never change a placed candidate;
+  staff answers are recorded with their email; a visitor can run neither
+  function; deleting the login ends access at once and keeps the history.
+- Each of those protections was also removed on purpose, one at a time, in
+  a copy of 013 (11 broken copies): the checks caught every one.
+- 31 checks in the browser, from a recruiter making a login to the client
+  setting a password, answering, seeing a placement without its rates, a
+  second client seeing only its own, a reset link, a viewer being refused,
+  removing a login, and signed-out callers getting 401.
+- The sign-in steps also work with Supabase's "Secure password change"
+  setting on, and the portal fits a phone screen.
+
+Not tested: a copy of the real production data, and the production Supabase
+project's own Auth settings (link expiry, password rules). Step 8 of
+"Applying 013" covers the second.
 
 ## How 008, 009 and the drafts were tested
 
