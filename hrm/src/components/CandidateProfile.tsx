@@ -8,6 +8,7 @@ import {
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { moveCandidateStage } from '@/lib/stages'
+import VoiceInviteButton from '@/components/VoiceInviteButton'
 import { cn, formatDate, formatRelative, scoreColor, initials } from '@/lib/utils'
 import type { Candidate, PipelineStage, Note, Interview } from '@/lib/supabase/types'
 
@@ -126,7 +127,14 @@ export default function CandidateProfile({ candidate: init, stages, notes: initN
           </div>
 
           {/* Actions */}
-          <div className="flex flex-col gap-2 shrink-0">
+          <div className="flex flex-col gap-2 shrink-0 items-end">
+            <VoiceInviteButton
+              candidateId={candidate.id}
+              candidateName={`${candidate.first_name} ${candidate.last_name}`.trim()}
+              candidateEmail={candidate.email}
+              candidatePhone={candidate.phone}
+              applicationId={applications[0]?.id ?? null}
+            />
             {cvUrl && (
               <a href={cvUrl} target="_blank" rel="noopener" className="btn-ghost text-xs">
                 <FileText className="h-3.5 w-3.5" /> CV
