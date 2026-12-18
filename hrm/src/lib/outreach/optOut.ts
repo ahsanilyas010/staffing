@@ -32,6 +32,7 @@ export function appendOptOutFooter(body: string, optOutUrl: string): string {
 
 export interface OptOutCheckResult {
   optedOut: boolean
+  missingTables?: boolean
   reason: string | null
   channelsBlocked: OptOutChannel[]
 }
@@ -42,6 +43,8 @@ export async function checkCandidateOptOut(
     companyId?: string
     candidateId: string
     channel?: OutreachChannel | 'voice'
+    phoneE164?: string | null
+    email?: string | null
   }
 ): Promise<OptOutCheckResult> {
   const companyId = params.companyId ?? ASSORTED_COMPANY_ID
@@ -53,11 +56,16 @@ export async function checkCandidateOptOut(
     .eq('candidate_id', params.candidateId)
 
   if (optErr) {
-    // Only ignore when migration 015 has not been applied yet.
+    // Fail closed even when migration 015 has not been applied yet:
+    // never send outreach (including email) before candidate_opt_outs exists.
     if (optErr.code === '42P01' || optErr.code === 'PGRST205') {
-      return { optedOut: false, reason: null, channelsBlocked: [] }
+      return {
+        optedOut: true,
+        missingTables: true,
+        reason: 'Outreach is disabled until migration 015_companies_and_outreach.sql is applied.',
+        channelsBlocked: ['all'],
+      }
     }
-    // Fail closed if the opt-out check errors on a live table!
     console.error('[opt-out] Failed to check candidate_opt_outs', {
       companyId,
       candidateId: params.candidateId,
@@ -70,13 +78,66 @@ export async function checkCandidateOptOut(
     }
   }
 
-  if (!optRows || optRows.length === 0) {
+  let effectiveRows = optRows ?? []
+
+  // Also check duplicate candidate records sharing the same phone_e164 or email
+  if (effectiveRows.length === 0 && (params.phoneE164 || params.email)) {
+    const relatedIds = new Set<string>()
+    if (params.phoneE164) {
+      const { data: phonePeers } = await supabase
+        .from('candidates')
+        .select('id')
+        .eq('phone_e164', params.phoneE164)
+        .neq('id', params.candidateId)
+        .limit(20)
+      for (const p of phonePeers ?? []) {
+        if (p?.id) relatedIds.add(String(p.id))
+      }
+    }
+    if (params.email) {
+      const { data: emailPeers } = await supabase
+        .from('candidates')
+        .select('id')
+        .ilike('email', params.email)
+        .neq('id', params.candidateId)
+        .limit(20)
+      for (const p of emailPeers ?? []) {
+        if (p?.id) relatedIds.add(String(p.id))
+      }
+    }
+
+    if (relatedIds.size > 0) {
+      const { data: peerOpts, error: peerErr } = await supabase
+        .from('candidate_opt_outs')
+        .select('channel, reason')
+        .eq('company_id', companyId)
+        .in('candidate_id', Array.from(relatedIds))
+
+      if (peerErr) {
+        console.error('[opt-out] Failed to check peer candidate_opt_outs', {
+          companyId,
+          candidateId: params.candidateId,
+          error: peerErr.message,
+        })
+        return {
+          optedOut: true,
+          reason: 'Could not verify opt-out status across matching phone/email (fail-closed)',
+          channelsBlocked: ['all'],
+        }
+      }
+      if (peerOpts && peerOpts.length > 0) {
+        effectiveRows = peerOpts
+      }
+    }
+  }
+
+  if (effectiveRows.length === 0) {
     return { optedOut: false, reason: null, channelsBlocked: [] }
   }
 
-  const channels = optRows.map((r) => r.channel as OptOutChannel)
+  const channels = effectiveRows.map((r) => r.channel as OptOutChannel)
   if (channels.includes('all')) {
-    const match = optRows.find((r) => r.channel === 'all')
+    const match = effectiveRows.find((r) => r.channel === 'all')
     return {
       optedOut: true,
       reason: (match?.reason as string | null) ?? 'Candidate opted out of all outreach',
@@ -85,7 +146,7 @@ export async function checkCandidateOptOut(
   }
 
   if (params.channel && params.channel !== 'manual' && channels.includes(params.channel)) {
-    const match = optRows.find((r) => r.channel === params.channel)
+    const match = effectiveRows.find((r) => r.channel === params.channel)
     return {
       optedOut: true,
       reason: (match?.reason as string | null) ?? `Candidate opted out of ${params.channel}`,

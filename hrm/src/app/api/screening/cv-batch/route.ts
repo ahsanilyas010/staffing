@@ -9,6 +9,7 @@ import { extractCvTextFromBuffer } from '@/lib/screening/cvTextExtractor'
 import { CV_CRITERIA_VERSION, CV_SCHEMA_VERSION } from '@/lib/screening/rubrics'
 import { isSafeCvStoragePath, stripCvPii } from '@/lib/screening/textUtils'
 import type { CvEvaluationOutcome } from '@/lib/screening/types'
+import { createServiceClient } from '@/lib/supabase/service'
 
 export const maxDuration = 60
 
@@ -233,7 +234,8 @@ export async function POST(request: NextRequest) {
 
       // Idempotent billable usage record keyed by candidate + CV content hash
       // so re-scoring the exact same CV file never bills twice.
-      await recordUsageEvent(auth.supabase, {
+      const serviceSupabase = createServiceClient()
+      await recordUsageEvent(serviceSupabase, {
         companyId: ASSORTED_COMPANY_ID,
         eventType: 'cv_score',
         referenceKey: `cv:${candidate.id}:${fileHash ?? cvPath}`,

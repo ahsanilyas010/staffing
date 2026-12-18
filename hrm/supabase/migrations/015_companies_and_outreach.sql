@@ -134,6 +134,39 @@ join public.tags t on t.id = ct.tag_id
 where t.name = 'Do Not Contact'
 on conflict (company_id, candidate_id, channel) do nothing;
 
+-- Ongoing sync: if HR adds the 'Do Not Contact' tag after 015, record an opt-out automatically.
+create or replace function public.sync_dnc_tag_to_opt_out()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_tag_name text;
+begin
+  select name into v_tag_name from public.tags where id = new.tag_id;
+  if v_tag_name = 'Do Not Contact' then
+    insert into public.candidate_opt_outs (company_id, candidate_id, channel, reason, source)
+    values (
+      '00000000-0000-4000-8000-000000000001'::uuid,
+      new.candidate_id,
+      'all',
+      'Tagged Do Not Contact',
+      'hr_manual'
+    )
+    on conflict (company_id, candidate_id, channel) do nothing;
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.sync_dnc_tag_to_opt_out() from public, anon, authenticated;
+
+drop trigger if exists trg_sync_dnc_tag_to_opt_out on public.candidate_tags;
+create trigger trg_sync_dnc_tag_to_opt_out
+  after insert on public.candidate_tags
+  for each row execute function public.sync_dnc_tag_to_opt_out();
+
 alter table public.candidate_opt_outs enable row level security;
 
 drop policy if exists "hr_read_candidate_opt_outs" on public.candidate_opt_outs;
@@ -141,21 +174,12 @@ create policy "hr_read_candidate_opt_outs" on public.candidate_opt_outs
   for select to authenticated
   using (public.is_hr_user());
 
+-- Server-only writes & immutable opt-outs: drop any client insert/delete policies.
 drop policy if exists "hr_insert_candidate_opt_outs" on public.candidate_opt_outs;
-create policy "hr_insert_candidate_opt_outs" on public.candidate_opt_outs
-  for insert to authenticated
-  with check (
-    public.hr_can_write()
-    and (created_by is null or created_by = auth.uid())
-  );
-
 drop policy if exists "admin_delete_candidate_opt_outs" on public.candidate_opt_outs;
-create policy "admin_delete_candidate_opt_outs" on public.candidate_opt_outs
-  for delete to authenticated
-  using (public.is_hr_admin());
 
 revoke all on public.candidate_opt_outs from anon, authenticated;
-grant select, insert, delete on public.candidate_opt_outs to authenticated;
+grant select on public.candidate_opt_outs to authenticated;
 
 -- ────────────────────────────────────────────────────────────
 -- 3. OUTREACH MESSAGES (4-channel delivery & async status audit)
@@ -325,21 +349,12 @@ create policy "hr_read_usage_events" on public.usage_events
   for select to authenticated
   using (public.is_hr_user());
 
+-- Server-only writes & immutable billing ledger: drop any client insert/delete policies.
 drop policy if exists "hr_insert_usage_events" on public.usage_events;
-create policy "hr_insert_usage_events" on public.usage_events
-  for insert to authenticated
-  with check (
-    public.hr_can_write()
-    and (created_by is null or created_by = auth.uid())
-  );
-
 drop policy if exists "admin_delete_usage_events" on public.usage_events;
-create policy "admin_delete_usage_events" on public.usage_events
-  for delete to authenticated
-  using (public.is_hr_admin());
 
 revoke all on public.usage_events from anon, authenticated;
-grant select, insert, delete on public.usage_events to authenticated;
+grant select on public.usage_events to authenticated;
 
 notify pgrst, 'reload schema';
 

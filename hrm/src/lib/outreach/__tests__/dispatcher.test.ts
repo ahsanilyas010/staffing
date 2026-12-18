@@ -13,6 +13,9 @@ function createMockDb(opts: {
     phone: string | null
     phone_e164: string | null
   }
+  missingTables?: boolean
+  failMessageInsert?: boolean
+  peerOptedOut?: boolean
 }) {
   const outreachMessages: Array<Record<string, unknown>> = []
   const hrTasks: Array<Record<string, unknown>> = []
@@ -48,11 +51,22 @@ function createMockDb(opts: {
         return {
           select: () => ({
             eq: () => ({
-              eq: async () => ({
-                data: (opts.optedOutChannels ?? []).map((channel) => ({
-                  channel,
-                  reason: `Opted out of ${channel}`,
-                })),
+              eq: async () => {
+                if (opts.missingTables) {
+                  return { data: null, error: { code: '42P01', message: 'relation does not exist' } }
+                }
+                return {
+                  data: (opts.optedOutChannels ?? []).map((channel) => ({
+                    channel,
+                    reason: `Opted out of ${channel}`,
+                  })),
+                  error: null,
+                }
+              },
+              in: async () => ({
+                data: opts.peerOptedOut
+                  ? [{ channel: 'all', reason: 'Duplicate phone opted out' }]
+                  : [],
                 error: null,
               }),
             }),
@@ -63,7 +77,7 @@ function createMockDb(opts: {
       if (table === 'candidates') {
         return {
           select: () => ({
-            eq: () => ({
+            eq: (_col: string, _val: string) => ({
               maybeSingle: async () => ({
                 data: opts.candidate ?? {
                   id: 'cand-1',
@@ -74,6 +88,17 @@ function createMockDb(opts: {
                   phone_e164: '+923001234567',
                 },
                 error: null,
+              }),
+              neq: () => ({
+                limit: async () => ({
+                  data: opts.peerOptedOut ? [{ id: 'cand-dup-2' }] : [],
+                  error: null,
+                }),
+              }),
+            }),
+            ilike: () => ({
+              neq: () => ({
+                limit: async () => ({ data: [], error: null }),
               }),
             }),
           }),
@@ -102,6 +127,16 @@ function createMockDb(opts: {
             }
           },
           insert: (row: Record<string, unknown>) => {
+            if (opts.failMessageInsert) {
+              return {
+                select: () => ({
+                  maybeSingle: async () => ({
+                    data: null,
+                    error: { code: '23505', message: 'simulated insert failure' },
+                  }),
+                }),
+              }
+            }
             const saved = { id: `msg-${msgSeq++}`, ...row }
             outreachMessages.push(saved)
             return {
@@ -112,16 +147,21 @@ function createMockDb(opts: {
           },
           update: (patch: Record<string, unknown>) => ({
             eq: (_col: string, id: string) => ({
-              in: (_scol: string, allowed: string[]) => ({
-                select: async () => {
+              in: (_scol: string, allowed: string[]) => {
+                const apply = async () => {
                   const found = outreachMessages.find(
                     (m) => m.id === id && allowed.includes(String(m.status))
                   )
                   if (!found) return { data: [], error: null }
                   Object.assign(found, patch)
                   return { data: [{ id }], error: null }
-                },
-              }),
+                }
+                return {
+                  select: apply,
+                  then: (resolve: (val: { data: Array<{ id: string }>; error: null }) => void) =>
+                    apply().then(resolve),
+                }
+              },
             }),
           }),
         }
@@ -280,5 +320,94 @@ describe('4-channel outreach dispatcher & Twilio status webhook', () => {
     expect(db.hrTasks).toHaveLength(1)
     expect(String(db.hrTasks[0]?.draft_message)).toContain('Opt out: https://')
     expect(db.usageEvents).toHaveLength(0)
+  })
+
+  it('fails closed when migration 015 tables are missing (sends nothing, not even email)', async () => {
+    const db = createMockDb({ missingTables: true })
+    const emailSpy = vi.fn(async () => ({ id: 'em_1' }))
+    const smsSpy = vi.fn(async () => ({ sid: 'SM_1' }))
+
+    const res = await sendCandidateOutreach(db.supabase as never, {
+      candidateId: 'cand-1',
+      templateKey: 'voice_invite',
+      subject: 'Invite',
+      bodyText: 'Hello',
+      providers: { sendEmail: emailSpy, sendSms: smsSpy },
+    })
+
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('015')
+    expect(emailSpy).not.toHaveBeenCalled()
+    expect(smsSpy).not.toHaveBeenCalled()
+  })
+
+  it('aborts provider send when pre-send outreach_messages insert fails', async () => {
+    const db = createMockDb({ failMessageInsert: true })
+    const smsSpy = vi.fn(async () => ({ sid: 'SM_1' }))
+
+    const res = await sendCandidateOutreach(db.supabase as never, {
+      candidateId: 'cand-1',
+      templateKey: 'voice_invite',
+      subject: 'Invite',
+      bodyText: 'Hello',
+      providers: { sendSms: smsSpy },
+    })
+
+    expect(res.ok).toBe(false)
+    expect(smsSpy).not.toHaveBeenCalled()
+  })
+
+  it('blocks duplicate candidate records sharing the same opted-out phone', async () => {
+    const db = createMockDb({ peerOptedOut: true })
+    const smsSpy = vi.fn(async () => ({ sid: 'SM_1' }))
+
+    const res = await sendCandidateOutreach(db.supabase as never, {
+      candidateId: 'cand-1',
+      templateKey: 'voice_invite',
+      subject: 'Invite',
+      bodyText: 'Hello',
+      providers: { sendSms: smsSpy },
+    })
+
+    expect(res.ok).toBe(false)
+    expect(res.status).toBe('opted_out')
+    expect(smsSpy).not.toHaveBeenCalled()
+  })
+
+  it('does not bill SMS on intermediate sent status, and falls back if undelivered after sent', async () => {
+    const db = createMockDb({ whatsappTemplates: {} })
+    const smsSpy = vi.fn(async (_to: string, _body: string) => ({ sid: 'SM_SMS_SENT_FAIL' }))
+    const emailSpy = vi.fn(async () => ({ id: 'em_fallback_1' }))
+
+    const sendRes = await sendCandidateOutreach(db.supabase as never, {
+      candidateId: 'cand-1',
+      templateKey: 'voice_invite',
+      subject: 'Voice Screen',
+      bodyText: 'Please complete your voice screen.',
+      providers: { sendSms: smsSpy, sendEmail: emailSpy },
+      now: new Date('2026-12-18T08:00:00Z'),
+    })
+    expect(sendRes.channel).toBe('sms')
+    expect(db.usageEvents).toHaveLength(0)
+
+    // 1. Intermediate `sent` webhook must NOT bill
+    const sentHook = await handleTwilioDeliveryStatus(db.supabase as never, {
+      messageSid: 'SM_SMS_SENT_FAIL',
+      messageStatus: 'sent',
+    })
+    expect(sentHook.action).toBe('status_updated')
+    expect(db.usageEvents).toHaveLength(0)
+
+    // 2. Subsequent `undelivered` webhook bills 0 for SMS and falls back to email
+    const failHook = await handleTwilioDeliveryStatus(db.supabase as never, {
+      messageSid: 'SM_SMS_SENT_FAIL',
+      messageStatus: 'undelivered',
+      errorCode: '30005',
+      providers: { sendSms: smsSpy, sendEmail: emailSpy },
+    })
+    expect(failHook.action).toBe('fallback_triggered')
+    expect(failHook.fallbackResult?.channel).toBe('email')
+    expect(db.usageEvents).toHaveLength(1)
+    expect(db.usageEvents[0]?.event_type).toBe('email')
   })
 })

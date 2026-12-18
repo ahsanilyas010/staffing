@@ -101,11 +101,52 @@ export async function sendCandidateOutreach(
   const skipSet = new Set<OutreachChannel>(params.skipChannels ?? [])
   const attempted: ChannelAttempt[] = []
 
-  // 1. Candidate opt-out ALWAYS wins (single source of truth: candidate_opt_outs)
+  // 1. Load candidate contact info first (so opt-outs also check duplicate phone/email records)
+  const { data: candidate, error: candErr } = await supabase
+    .from('candidates')
+    .select('id, first_name, last_name, email, phone, phone_e164')
+    .eq('id', params.candidateId)
+    .maybeSingle()
+
+  if (candErr || !candidate) {
+    return {
+      ok: false,
+      status: 'failed',
+      channel: null,
+      messageId: null,
+      taskId: null,
+      smsSegments: null,
+      quietHoursWarning: quietCheck.warning,
+      attemptedChannels: [],
+      error: 'Candidate not found',
+    }
+  }
+
+  const candidatePhone =
+    (candidate.phone_e164 as string | null) ?? normalizePhone(candidate.phone as string | null)
+  const candidateEmail = (candidate.email as string | null)?.trim() || null
+  const candidateName = `${candidate.first_name ?? ''} ${candidate.last_name ?? ''}`.trim() || 'Candidate'
+
+  // 2. Candidate opt-out ALWAYS wins (fail-closed if 015 is not applied yet!)
   const globalOpt = await checkCandidateOptOut(supabase, {
     companyId,
     candidateId: params.candidateId,
+    phoneE164: candidatePhone,
+    email: candidateEmail,
   })
+  if (globalOpt.missingTables) {
+    return {
+      ok: false,
+      status: 'failed',
+      channel: null,
+      messageId: null,
+      taskId: null,
+      smsSegments: null,
+      quietHoursWarning: quietCheck.warning,
+      attemptedChannels: [],
+      error: globalOpt.reason ?? 'Migration 015_companies_and_outreach.sql is not applied yet.',
+    }
+  }
   if (globalOpt.optedOut) {
     const { data: msg } = await supabase
       .from('outreach_messages')
@@ -141,14 +182,17 @@ export async function sendCandidateOutreach(
     }
   }
 
-  // 2. Load candidate contact info
-  const { data: candidate, error: candErr } = await supabase
-    .from('candidates')
-    .select('id, first_name, last_name, email, phone, phone_e164')
-    .eq('id', params.candidateId)
-    .maybeSingle()
+  // 3. Check daily automated message cap for this company (fail-closed if 015 missing)
+  const startOfDayUtc = new Date(params.now ?? Date.now())
+  startOfDayUtc.setUTCHours(0, 0, 0, 0)
+  const { count: todaySentCount, error: capErr } = await supabase
+    .from('outreach_messages')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .in('status', ['accepted', 'sent', 'delivered'])
+    .gte('created_at', startOfDayUtc.toISOString())
 
-  if (candErr || !candidate) {
+  if (capErr) {
     return {
       ok: false,
       status: 'failed',
@@ -158,34 +202,61 @@ export async function sendCandidateOutreach(
       smsSegments: null,
       quietHoursWarning: quietCheck.warning,
       attemptedChannels: [],
-      error: 'Candidate not found',
+      error:
+        capErr.code === '42P01' || capErr.code === 'PGRST205'
+          ? 'Outreach is disabled until migration 015_companies_and_outreach.sql is applied.'
+          : `Could not verify outreach quota: ${capErr.message}`,
     }
   }
 
-  const candidatePhone =
-    (candidate.phone_e164 as string | null) ?? normalizePhone(candidate.phone as string | null)
-  const candidateEmail = (candidate.email as string | null)?.trim() || null
-  const candidateName = `${candidate.first_name ?? ''} ${candidate.last_name ?? ''}`.trim() || 'Candidate'
-
-  // 3. Check daily automated message cap for this company
-  const startOfDayUtc = new Date(params.now ?? Date.now())
-  startOfDayUtc.setUTCHours(0, 0, 0, 0)
-  const { count: todaySentCount } = await supabase
-    .from('outreach_messages')
-    .select('id', { count: 'exact', head: true })
-    .eq('company_id', companyId)
-    .in('status', ['accepted', 'sent', 'delivered'])
-    .gte('created_at', startOfDayUtc.toISOString())
-
   const dailyCapped = (todaySentCount ?? 0) >= company.channelSettings.dailyMessageCap
 
-  // 4. Generate unique one-click opt-out token & append to message body
-  const { rawToken, tokenHash } = createOptOutToken()
-  const optOutUrl = appUrl(`/opt-out/${rawToken}`)
-  const bodyWithOptOut = appendOptOutFooter(params.bodyText, optOutUrl)
-  const statusCallbackUrl = appUrl('/api/webhooks/twilio/status')
-
   const candidatesToTry = effectiveChannels.filter((ch) => !skipSet.has(ch))
+
+  /**
+   * Reserves an `outreach_messages` row BEFORE calling any external provider so:
+   *  - the `/opt-out/<token>` link is guaranteed persisted before delivery, and
+   *  - a fast Twilio StatusCallback always finds a row to update or fall back from.
+   */
+  const reserveMessageRow = async (opts: {
+    channel: OutreachChannel
+    bodyText: string
+    tokenHash: string
+    templateVars?: Record<string, string>
+    smsSegments?: number
+    status: 'accepted' | 'manual_task'
+  }): Promise<{ id: string | null; error: string | null }> => {
+    const { data: saved, error: saveErr } = await supabase
+      .from('outreach_messages')
+      .insert({
+        company_id: companyId,
+        candidate_id: params.candidateId,
+        application_id: params.applicationId ?? null,
+        channel: opts.channel,
+        fallback_order: effectiveChannels,
+        attempted_channels: attempted,
+        template_key: params.templateKey,
+        template_vars: opts.templateVars ?? {},
+        subject: params.subject,
+        body_text: opts.bodyText,
+        action_url: params.actionUrl ?? null,
+        sms_segments: opts.smsSegments ?? null,
+        opt_out_token_hash: opts.tokenHash,
+        status: opts.status,
+        parent_message_id: params.parentMessageId ?? null,
+        created_by: params.createdBy ?? null,
+      })
+      .select('id')
+      .maybeSingle()
+
+    if (saveErr || !saved?.id) {
+      return {
+        id: null,
+        error: saveErr?.message ?? 'Could not persist outreach_messages row before send',
+      }
+    }
+    return { id: String(saved.id), error: null }
+  }
 
   for (const channel of candidatesToTry) {
     // Check channel-specific opt-out
@@ -198,6 +269,11 @@ export async function sendCandidateOutreach(
       attempted.push({ channel, ok: false, reason: 'Daily company message cap reached' })
       continue
     }
+
+    // Fresh unique opt-out token per channel attempt
+    const { rawToken, tokenHash } = createOptOutToken()
+    const optOutUrl = appUrl(`/opt-out/${rawToken}`)
+    const bodyWithOptOut = appendOptOutFooter(params.bodyText, optOutUrl)
 
     if (channel === 'whatsapp') {
       if (!candidatePhone) {
@@ -224,6 +300,29 @@ export async function sendCandidateOutreach(
         opt_out_url: optOutUrl,
       }
 
+      const reserved = await reserveMessageRow({
+        channel: 'whatsapp',
+        bodyText: bodyWithOptOut,
+        tokenHash,
+        templateVars: contentVariables,
+        status: 'accepted',
+      })
+      if (!reserved.id) {
+        return {
+          ok: false,
+          status: 'failed',
+          channel: null,
+          messageId: null,
+          taskId: null,
+          smsSegments: null,
+          quietHoursWarning: quietCheck.warning,
+          attemptedChannels: attempted,
+          error: `Aborted send because log row could not be saved: ${reserved.error}`,
+        }
+      }
+
+      const statusCallbackUrl = appUrl(`/api/webhooks/twilio/status?msgId=${encodeURIComponent(reserved.id)}`)
+
       try {
         const res = await providers.sendWhatsAppTemplate({
           to: candidatePhone,
@@ -233,36 +332,21 @@ export async function sendCandidateOutreach(
         })
         attempted.push({ channel, ok: true })
 
-        // Status is `accepted` (NOT billed yet; billed on Twilio StatusCallback `delivered`/`read`)
-        const { data: msg } = await supabase
+        await supabase
           .from('outreach_messages')
-          .insert({
-            company_id: companyId,
-            candidate_id: params.candidateId,
-            application_id: params.applicationId ?? null,
-            channel: 'whatsapp',
-            fallback_order: effectiveChannels,
-            attempted_channels: attempted,
-            template_key: params.templateKey,
-            template_vars: contentVariables,
-            subject: params.subject,
-            body_text: bodyWithOptOut,
-            action_url: params.actionUrl ?? null,
-            opt_out_token_hash: tokenHash,
-            status: 'accepted',
+          .update({
             provider_message_id: res.sid,
-            parent_message_id: params.parentMessageId ?? null,
-            created_by: params.createdBy ?? null,
+            attempted_channels: attempted,
             sent_at: new Date(params.now ?? Date.now()).toISOString(),
           })
-          .select('id')
-          .maybeSingle()
+          .eq('id', reserved.id)
+          .in('status', ['accepted', 'sent', 'delivered', 'failed'])
 
         return {
           ok: true,
           status: 'accepted',
           channel: 'whatsapp',
-          messageId: (msg?.id as string | undefined) ?? null,
+          messageId: reserved.id,
           taskId: null,
           smsSegments: null,
           quietHoursWarning: quietCheck.warning,
@@ -270,11 +354,17 @@ export async function sendCandidateOutreach(
           error: null,
         }
       } catch (err) {
-        attempted.push({
-          channel,
-          ok: false,
-          reason: err instanceof Error ? err.message : 'WhatsApp send failed',
-        })
+        const reason = err instanceof Error ? err.message : 'WhatsApp send failed'
+        attempted.push({ channel, ok: false, reason })
+        await supabase
+          .from('outreach_messages')
+          .update({
+            status: 'failed',
+            attempted_channels: attempted,
+            error_text: reason.slice(0, 500),
+          })
+          .eq('id', reserved.id)
+          .in('status', ['accepted'])
         continue
       }
     }
@@ -286,6 +376,28 @@ export async function sendCandidateOutreach(
       }
 
       const segmentInfo = countSmsSegments(bodyWithOptOut)
+      const reserved = await reserveMessageRow({
+        channel: 'sms',
+        bodyText: bodyWithOptOut,
+        tokenHash,
+        smsSegments: segmentInfo.segments,
+        status: 'accepted',
+      })
+      if (!reserved.id) {
+        return {
+          ok: false,
+          status: 'failed',
+          channel: null,
+          messageId: null,
+          taskId: null,
+          smsSegments: null,
+          quietHoursWarning: quietCheck.warning,
+          attemptedChannels: attempted,
+          error: `Aborted send because log row could not be saved: ${reserved.error}`,
+        }
+      }
+
+      const statusCallbackUrl = appUrl(`/api/webhooks/twilio/status?msgId=${encodeURIComponent(reserved.id)}`)
 
       try {
         const res = await providers.sendSms(candidatePhone, bodyWithOptOut, {
@@ -293,36 +405,21 @@ export async function sendCandidateOutreach(
         })
         attempted.push({ channel, ok: true })
 
-        // Status is `accepted`; billed by `sms_segments` when Twilio webhook reports `sent`/`delivered`
-        const { data: msg } = await supabase
+        await supabase
           .from('outreach_messages')
-          .insert({
-            company_id: companyId,
-            candidate_id: params.candidateId,
-            application_id: params.applicationId ?? null,
-            channel: 'sms',
-            fallback_order: effectiveChannels,
-            attempted_channels: attempted,
-            template_key: params.templateKey,
-            subject: params.subject,
-            body_text: bodyWithOptOut,
-            action_url: params.actionUrl ?? null,
-            sms_segments: segmentInfo.segments,
-            opt_out_token_hash: tokenHash,
-            status: 'accepted',
+          .update({
             provider_message_id: res.sid,
-            parent_message_id: params.parentMessageId ?? null,
-            created_by: params.createdBy ?? null,
+            attempted_channels: attempted,
             sent_at: new Date(params.now ?? Date.now()).toISOString(),
           })
-          .select('id')
-          .maybeSingle()
+          .eq('id', reserved.id)
+          .in('status', ['accepted', 'sent', 'delivered', 'failed'])
 
         return {
           ok: true,
           status: 'accepted',
           channel: 'sms',
-          messageId: (msg?.id as string | undefined) ?? null,
+          messageId: reserved.id,
           taskId: null,
           smsSegments: segmentInfo.segments,
           quietHoursWarning: quietCheck.warning,
@@ -330,11 +427,17 @@ export async function sendCandidateOutreach(
           error: null,
         }
       } catch (err) {
-        attempted.push({
-          channel,
-          ok: false,
-          reason: err instanceof Error ? err.message : 'SMS send failed',
-        })
+        const reason = err instanceof Error ? err.message : 'SMS send failed'
+        attempted.push({ channel, ok: false, reason })
+        await supabase
+          .from('outreach_messages')
+          .update({
+            status: 'failed',
+            attempted_channels: attempted,
+            error_text: reason.slice(0, 500),
+          })
+          .eq('id', reserved.id)
+          .in('status', ['accepted'])
         continue
       }
     }
@@ -349,6 +452,26 @@ export async function sendCandidateOutreach(
         continue
       }
 
+      const reserved = await reserveMessageRow({
+        channel: 'email',
+        bodyText: bodyWithOptOut,
+        tokenHash,
+        status: 'accepted',
+      })
+      if (!reserved.id) {
+        return {
+          ok: false,
+          status: 'failed',
+          channel: null,
+          messageId: null,
+          taskId: null,
+          smsSegments: null,
+          quietHoursWarning: quietCheck.warning,
+          attemptedChannels: attempted,
+          error: `Aborted send because log row could not be saved: ${reserved.error}`,
+        }
+      }
+
       try {
         const res = await providers.sendEmail({
           to: candidateEmail,
@@ -358,40 +481,27 @@ export async function sendCandidateOutreach(
         attempted.push({ channel, ok: true })
 
         const nowIso = new Date(params.now ?? Date.now()).toISOString()
-        const { data: msg } = await supabase
+        await supabase
           .from('outreach_messages')
-          .insert({
-            company_id: companyId,
-            candidate_id: params.candidateId,
-            application_id: params.applicationId ?? null,
-            channel: 'email',
-            fallback_order: effectiveChannels,
-            attempted_channels: attempted,
-            template_key: params.templateKey,
-            subject: params.subject,
-            body_text: bodyWithOptOut,
-            action_url: params.actionUrl ?? null,
-            opt_out_token_hash: tokenHash,
+          .update({
             status: 'sent',
             provider_message_id: res.id,
-            parent_message_id: params.parentMessageId ?? null,
-            created_by: params.createdBy ?? null,
+            attempted_channels: attempted,
             sent_at: nowIso,
             delivered_at: nowIso,
           })
-          .select('id')
-          .maybeSingle()
+          .eq('id', reserved.id)
+          .in('status', ['accepted'])
 
-        const messageId = (msg?.id as string | undefined) ?? null
         await recordUsageEvent(supabase, {
           companyId,
           eventType: 'email',
-          referenceKey: `outreach_msg:${messageId ?? res.id}`,
+          referenceKey: `outreach_msg:${reserved.id}`,
           quantity: 1,
           provider: 'resend',
           modelOrChannel: 'email',
           referenceType: 'outreach_message',
-          referenceId: messageId,
+          referenceId: reserved.id,
           createdBy: params.createdBy ?? null,
           pricingOverride: company.pricingSettings,
         })
@@ -400,7 +510,7 @@ export async function sendCandidateOutreach(
           ok: true,
           status: 'sent',
           channel: 'email',
-          messageId,
+          messageId: reserved.id,
           taskId: null,
           smsSegments: null,
           quietHoursWarning: quietCheck.warning,
@@ -408,11 +518,17 @@ export async function sendCandidateOutreach(
           error: null,
         }
       } catch (err) {
-        attempted.push({
-          channel,
-          ok: false,
-          reason: err instanceof Error ? err.message : 'Email send failed',
-        })
+        const reason = err instanceof Error ? err.message : 'Email send failed'
+        attempted.push({ channel, ok: false, reason })
+        await supabase
+          .from('outreach_messages')
+          .update({
+            status: 'failed',
+            attempted_channels: attempted,
+            error_text: reason.slice(0, 500),
+          })
+          .eq('id', reserved.id)
+          .in('status', ['accepted'])
         continue
       }
     }
@@ -420,28 +536,27 @@ export async function sendCandidateOutreach(
     if (channel === 'manual') {
       attempted.push({ channel: 'manual', ok: true })
 
-      const { data: msg } = await supabase
-        .from('outreach_messages')
-        .insert({
-          company_id: companyId,
-          candidate_id: params.candidateId,
-          application_id: params.applicationId ?? null,
-          channel: 'manual',
-          fallback_order: effectiveChannels,
-          attempted_channels: attempted,
-          template_key: params.templateKey,
-          subject: params.subject,
-          body_text: bodyWithOptOut,
-          action_url: params.actionUrl ?? null,
-          opt_out_token_hash: tokenHash,
-          status: 'manual_task',
-          parent_message_id: params.parentMessageId ?? null,
-          created_by: params.createdBy ?? null,
-        })
-        .select('id')
-        .maybeSingle()
+      const reserved = await reserveMessageRow({
+        channel: 'manual',
+        bodyText: bodyWithOptOut,
+        tokenHash,
+        status: 'manual_task',
+      })
+      if (!reserved.id) {
+        return {
+          ok: false,
+          status: 'failed',
+          channel: null,
+          messageId: null,
+          taskId: null,
+          smsSegments: null,
+          quietHoursWarning: quietCheck.warning,
+          attemptedChannels: attempted,
+          error: `Could not create manual task log row: ${reserved.error}`,
+        }
+      }
 
-      const messageId = (msg?.id as string | undefined) ?? null
+      const messageId = reserved.id
       const priorFailures = attempted
         .filter((a) => !a.ok)
         .map((a) => `${a.channel}: ${a.reason}`)
@@ -495,7 +610,7 @@ export async function sendCandidateOutreach(
       attempted_channels: attempted,
       template_key: params.templateKey,
       subject: params.subject,
-      body_text: bodyWithOptOut,
+      body_text: params.bodyText,
       action_url: params.actionUrl ?? null,
       status: finalStatus,
       error_text: failReason.slice(0, 500),
@@ -520,6 +635,7 @@ export async function sendCandidateOutreach(
 
 export interface HandleTwilioStatusParams {
   messageSid: string
+  outreachMessageId?: string | null
   messageStatus: string
   errorCode?: string | null
   errorMessage?: string | null
@@ -528,14 +644,15 @@ export interface HandleTwilioStatusParams {
 
 export interface HandleTwilioStatusResult {
   handled: boolean
-  action: 'billed' | 'fallback_triggered' | 'ignored' | 'not_found'
+  action: 'billed' | 'status_updated' | 'fallback_triggered' | 'ignored' | 'not_found'
   fallbackResult?: SendCandidateOutreachResult
 }
 
 /**
  * Processes Twilio's asynchronous `StatusCallback` for WhatsApp and SMS.
  *   • WhatsApp bills ONLY on `delivered` or `read` (never on `accepted`/`queued`).
- *   • SMS bills by segment count (`sms_segments`) on `sent` or `delivered`.
+ *   • SMS bills by segment count (`sms_segments`) ONLY on `delivered` (NOT `sent`,
+ *     so an SMS that fails/undelivers after `sent` bills $0 and still falls back).
  *   • On `failed` or `undelivered` (e.g., WhatsApp error 63016), does NOT bill and
  *     automatically falls back to the next channel in the company's `fallback_order`.
  */
@@ -544,23 +661,49 @@ export async function handleTwilioDeliveryStatus(
   params: HandleTwilioStatusParams
 ): Promise<HandleTwilioStatusResult> {
   const statusLower = params.messageStatus.trim().toLowerCase()
-  if (!params.messageSid) return { handled: false, action: 'not_found' }
+  if (!params.messageSid && !params.outreachMessageId) {
+    return { handled: false, action: 'not_found' }
+  }
 
-  const { data: msg } = await serviceSupabase
-    .from('outreach_messages')
-    .select(
-      'id, company_id, candidate_id, application_id, channel, fallback_order, attempted_channels, template_key, template_vars, subject, body_text, action_url, sms_segments, status, created_by'
-    )
-    .eq('provider_message_id', params.messageSid)
-    .maybeSingle()
+  let msg: Record<string, unknown> | null = null
+  if (params.messageSid) {
+    const { data } = await serviceSupabase
+      .from('outreach_messages')
+      .select(
+        'id, company_id, candidate_id, application_id, channel, fallback_order, attempted_channels, template_key, template_vars, subject, body_text, action_url, sms_segments, status, created_by'
+      )
+      .eq('provider_message_id', params.messageSid)
+      .maybeSingle()
+    msg = (data as Record<string, unknown> | null) ?? null
+  }
+
+  if (!msg && params.outreachMessageId) {
+    const { data } = await serviceSupabase
+      .from('outreach_messages')
+      .select(
+        'id, company_id, candidate_id, application_id, channel, fallback_order, attempted_channels, template_key, template_vars, subject, body_text, action_url, sms_segments, status, created_by'
+      )
+      .eq('id', params.outreachMessageId)
+      .maybeSingle()
+    msg = (data as Record<string, unknown> | null) ?? null
+  }
 
   if (!msg) return { handled: false, action: 'not_found' }
 
   const channel = msg.channel as OutreachChannel
   const isDeliverySuccess =
-    (channel === 'whatsapp' && (statusLower === 'delivered' || statusLower === 'read')) ||
-    (channel === 'sms' && (statusLower === 'delivered' || statusLower === 'sent'))
+    statusLower === 'delivered' || (channel === 'whatsapp' && statusLower === 'read')
+  const isIntermediateSent = channel === 'sms' && statusLower === 'sent'
   const isDeliveryFailure = statusLower === 'failed' || statusLower === 'undelivered'
+
+  if (isIntermediateSent) {
+    await serviceSupabase
+      .from('outreach_messages')
+      .update({ status: 'sent' })
+      .eq('id', msg.id)
+      .in('status', ['accepted'])
+    return { handled: true, action: 'status_updated' }
+  }
 
   if (isDeliverySuccess) {
     // Atomic flip from `accepted` -> `delivered` (idempotent if Twilio retries webhook)

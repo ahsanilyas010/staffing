@@ -32,7 +32,8 @@ from unnest(array[
   'hr_outreach_tasks', 'usage_events'
 ]) as t;
 
--- 4. Confirm usage_events & outreach_messages are append-only for authenticated (no UPDATE)
+-- 4. Confirm usage_events & candidate_opt_outs are read-only for authenticated
+--    (server-only writes, no client INSERT/UPDATE/DELETE) and outreach_messages has no UPDATE
 select
   t as table_name,
   has_table_privilege('authenticated', 'public.' || t, 'SELECT') as auth_select,
