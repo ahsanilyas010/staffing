@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { getVoiceEvaluatorConfig } from '@/lib/providers/voiceEvaluator'
+import { computeBestRoleRank, type CvCriterionScores } from '@/lib/screening/rubrics'
 import VoiceScreeningBoard, { type VoiceBoardItem } from '@/components/VoiceScreeningBoard'
 import type { PipelineStage } from '@/lib/supabase/types'
 import type {
@@ -10,31 +11,16 @@ import type {
 
 export const revalidate = 0
 
-function computeCvWeightedSideBySide(scores: Record<string, number> | null): {
+function computeCvWeightedSideBySide(scores: CvCriterionScores | null): {
   sales: number
   support: number
 } | null {
   if (!scores) return null
-  const num = (k: string) => (typeof scores[k] === 'number' && Number.isFinite(scores[k]) ? scores[k] : 0)
-  const sales =
-    Math.round(
-      (num('outbound_sales_signals') * 0.35 +
-        num('english_communication_signals') * 0.25 +
-        num('bpo_international_readiness') * 0.2 +
-        num('customer_support_signals') * 0.1 +
-        num('experience_and_stability') * 0.1) *
-        10
-    ) / 10
-  const support =
-    Math.round(
-      (num('customer_support_signals') * 0.35 +
-        num('english_communication_signals') * 0.25 +
-        num('bpo_international_readiness') * 0.2 +
-        num('outbound_sales_signals') * 0.1 +
-        num('experience_and_stability') * 0.1) *
-        10
-    ) / 10
-  return { sales, support }
+  const rank = computeBestRoleRank(scores)
+  return {
+    sales: rank.sales.weightedScore,
+    support: rank.support.weightedScore,
+  }
 }
 
 export default async function VoiceScreeningPage() {
@@ -105,7 +91,7 @@ export default async function VoiceScreeningPage() {
         const cid = row.candidate_id as string
         if (!cvByCandidate.has(cid)) {
           const computed = computeCvWeightedSideBySide(
-            row.criterion_scores as Record<string, number> | null
+            row.criterion_scores as CvCriterionScores | null
           )
           if (computed) cvByCandidate.set(cid, computed)
         }

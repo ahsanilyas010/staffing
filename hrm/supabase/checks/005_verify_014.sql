@@ -1,5 +1,5 @@
 -- ============================================================
--- Post-migration verification queries for 012_voice_screening.sql
+-- Post-migration verification queries for 014_voice_screening.sql
 -- Read-only checks to confirm tables, constraints, grants, and RLS.
 -- ============================================================
 

@@ -372,9 +372,9 @@ export default function VoiceScreeningBoard({
       <div className="space-y-4">
         <h1 className="text-2xl font-bold text-slate-900">Voice Screening</h1>
         <div className="card p-6 border-amber-200 bg-amber-50/70 space-y-2">
-          <p className="font-semibold text-amber-900">Migration 012 is not applied yet</p>
+          <p className="font-semibold text-amber-900">Migration 014 is not applied yet</p>
           <p className="text-sm text-amber-800">
-            Run <code>012_voice_screening.sql</code> and create the private{' '}
+            Run <code>014_voice_screening.sql</code> and create the private{' '}
             <code>screening-audio</code> storage bucket to activate browser voice screening.
           </p>
         </div>

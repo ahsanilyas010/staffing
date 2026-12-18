@@ -55,7 +55,7 @@ describe('gemini shared client & voiceEvaluator', () => {
   it('picks thinkingLevel for 3.x/4.x models and thinkingBudget for 2.5 models', () => {
     expect(buildThinkingConfig('gemini-3.8-flash', 'low')).toEqual({ thinkingLevel: 'low' })
     expect(buildThinkingConfig('gemini-4-hydrogen', 'low')).toEqual({ thinkingLevel: 'low' })
-    expect(buildThinkingConfig('gemini-2.5-flash', 'low')).toEqual({ thinkingBudget: 1024 })
+    expect(buildThinkingConfig('gemini-2.5-flash', 'low')).toEqual({ thinkingBudget: 512 })
   })
 
   it('omits temperature and skips thought parts in callGeminiJson', async () => {

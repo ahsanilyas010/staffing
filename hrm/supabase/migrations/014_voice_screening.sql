@@ -1,10 +1,10 @@
 -- ============================================================
--- Assorted Staffing — Migration 012 (Step 4: Browser Voice Screening)
+-- Assorted Staffing — Migration 014 (Step 4: Browser Voice Screening)
 -- Tables: screening_sessions, screening_answers, call_evaluations
 --
 -- Depends ONLY on migrations 001–007 + 010 (candidates, applications,
 -- hr_users, is_hr_user(), hr_can_write(), is_hr_admin()).
--- Does NOT depend on 009 or Step 3's 011. Safe to re-run (idempotent).
+-- Does NOT depend on 009, 011, 012, or 013. Safe to re-run (idempotent).
 --
 -- Design rules:
 --   • Zero anon access: all candidate-facing traffic goes through our

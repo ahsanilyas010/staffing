@@ -56,7 +56,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error: missingTable
-            ? 'The screening_sessions table does not exist yet — run migration 012_voice_screening.sql first.'
+            ? 'The screening_sessions table does not exist yet — run migration 014_voice_screening.sql first.'
             : 'Could not query pending voice screenings.',
         },
         { status: missingTable ? 503 : 500 }

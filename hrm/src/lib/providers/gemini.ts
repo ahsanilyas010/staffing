@@ -1,12 +1,11 @@
 // Shared Gemini REST client for structured JSON outputs (text and multimodal audio).
-// Designed to be shared by both Step 4 (voice screening) and Step 3 (CV evaluation)
-// once both branches are merged.
+// Used by both Step 3 (CV evaluation) and Step 4 (voice screening).
 //
 // Safe defaults enforced here:
 //   • Paid-tier GEMINI_API_KEY required (free tier may train on candidate data).
 //   • Thinking level set to low (model-aware: thinkingLevel for 3.x/4.x, thinkingBudget for 2.5).
-//   • No `temperature` parameter (Gemini thinking models perform best at default temperature).
-//   • Generous output token cap and explicit request timeout via AbortSignal.timeout().
+//   • No `temperature` parameter (Google advises against setting it on Gemini 3.x+).
+//   • High output token cap (8192 default) and explicit request timeout via AbortController.
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
 
@@ -23,6 +22,8 @@ export interface CallGeminiJsonParams {
   maxOutputTokens?: number
   timeoutMs?: number
   thinkingLevel?: 'minimal' | 'low' | 'medium' | 'high'
+  /** Label used in error messages (e.g., "Gemini CV evaluation"). */
+  operationLabel?: string
   /** Optional fetch implementation override for unit tests. */
   fetchImpl?: typeof fetch
 }
@@ -30,7 +31,7 @@ export interface CallGeminiJsonParams {
 export interface CallGeminiJsonResult {
   rawText: string
   parsed: unknown
-  finishReason: string | null
+  finishReason: string
   usageMetadata: {
     promptTokenCount?: number
     candidatesTokenCount?: number
@@ -45,10 +46,9 @@ export interface CallGeminiJsonResult {
 export function buildThinkingConfig(
   modelId: string,
   level: 'minimal' | 'low' | 'medium' | 'high' = 'low'
-): Record<string, unknown> {
-  const lower = modelId.toLowerCase()
-  if (lower.includes('gemini-2.5')) {
-    const budgetMap = { minimal: 0, low: 1024, medium: 4096, high: 8192 }
+): { thinkingBudget: number } | { thinkingLevel: 'minimal' | 'low' | 'medium' | 'high' } {
+  if (/^gemini-2\.5/i.test(modelId.trim())) {
+    const budgetMap = { minimal: 0, low: 512, medium: 4096, high: 8192 }
     return { thinkingBudget: budgetMap[level] }
   }
   return { thinkingLevel: level }
@@ -58,6 +58,7 @@ export async function callGeminiJson(params: CallGeminiJsonParams): Promise<Call
   const apiKey = (params.apiKey ?? process.env.GEMINI_API_KEY)?.trim()
   const modelId = params.modelId.trim()
   const fetchFn = params.fetchImpl ?? fetch
+  const label = params.operationLabel ?? 'Gemini API'
 
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY is not configured (paid-tier Gemini key required)')
@@ -83,12 +84,17 @@ export async function callGeminiJson(params: CallGeminiJsonParams): Promise<Call
       },
     ],
     generationConfig: {
+      // Intentionally omit `temperature`: Google advises against setting it on Gemini 3.x+.
+      // maxOutputTokens includes internal thinking tokens, so keep thinking low and cap high.
       maxOutputTokens,
       thinkingConfig,
       responseMimeType: 'application/json',
       responseSchema: params.responseSchema,
     },
   }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
 
   let res: Response
   try {
@@ -99,45 +105,48 @@ export async function callGeminiJson(params: CallGeminiJsonParams): Promise<Call
         'x-goog-api-key': apiKey,
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: controller.signal,
     })
   } catch (err) {
     if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
-      throw new Error(`Gemini request timed out after ${Math.round(timeoutMs / 1000)}s`)
+      throw new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`)
     }
     throw err
+  } finally {
+    clearTimeout(timer)
   }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '')
-    throw new Error(`Gemini API failed (${res.status}): ${errText.slice(0, 350)}`)
+    throw new Error(`${label} failed (${res.status}): ${errText.slice(0, 350)}`)
   }
 
   const data = await res.json()
   const candidate = data?.candidates?.[0]
-  const finishReason: string | null = candidate?.finishReason ?? null
+  const finishReason: string =
+    candidate?.finishReason ?? data?.promptFeedback?.blockReason ?? 'UNKNOWN'
 
-  // Gemini thinking responses may include thought parts; grab the non-thought text part.
+  // Gemini thinking responses may include thought parts; grab the first non-thought text part.
   const responseParts: Array<{ text?: string; thought?: boolean }> =
     candidate?.content?.parts ?? []
-  const textPart =
-    responseParts.find((p) => typeof p.text === 'string' && !p.thought) ??
-    responseParts.find((p) => typeof p.text === 'string')
+  const answerPart = responseParts.find(
+    (p) => !p.thought && typeof p.text === 'string' && p.text.trim().length > 0
+  )
+  const rawText = answerPart?.text
 
-  const rawText = textPart?.text
   if (!rawText) {
-    throw new Error(
-      `Gemini returned an empty response${finishReason ? ` (finishReason: ${finishReason})` : ''}`
-    )
+    throw new Error(`Gemini returned an empty response (finishReason: ${finishReason})`)
+  }
+
+  if (finishReason !== 'STOP') {
+    throw new Error(`Gemini response did not finish cleanly (finishReason: ${finishReason})`)
   }
 
   let parsed: unknown
   try {
     parsed = JSON.parse(rawText)
   } catch {
-    throw new Error(
-      `Gemini returned malformed JSON${finishReason ? ` (finishReason: ${finishReason})` : ''}`
-    )
+    throw new Error(`Gemini returned malformed JSON (finishReason: ${finishReason})`)
   }
 
   return {

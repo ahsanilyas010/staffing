@@ -1,19 +1,20 @@
 // Versioned BPO voice screening criteria + freely editable role weight profiles.
 //
 // Design rules (Step 4):
-//   • Kept separate from Step 3's `rubrics.ts` so the two branches never conflict.
-//     Once Step 3 is merged, `BpoRoleId` and `FitBucket` can be imported from `./rubrics`.
+//   • Kept separate from Step 3's `rubrics.ts`; shares `BpoRoleId` and `FitBucket`.
 //   • `VOICE_CRITERIA_VERSION` versions ONLY what the model was asked to score.
 //   • Role weights and bucket thresholds live here in code and are computed on read:
 //     changing a weight immediately re-ranks everyone without re-running Gemini.
 //   • The model never rejects anyone and never moves a pipeline stage.
 
+import type { BpoRoleId, FitBucket } from './rubrics'
+
+export type { BpoRoleId, FitBucket }
+
 export const VOICE_CRITERIA_VERSION = 'bpo-voice-criteria-v1'
 export const VOICE_PROMPT_VERSION = 'bpo-voice-prompt-v1'
 export const VOICE_SCHEMA_VERSION = 1
 
-export type BpoRoleId = 'bpo_sales' | 'bpo_support'
-export type FitBucket = 'strong_fit' | 'possible_fit' | 'not_relevant'
 export type ConfidenceLevel = 'low' | 'medium' | 'high'
 
 export const VOICE_CRITERIA = [
