@@ -293,14 +293,15 @@ export default function CvRankingBoard({
         const remaining = mode === 'unscored' ? data.remainingUnscored : data.remainingFailed
         if (!roundProcessed || remaining <= 0) break
 
-        // Stop immediately when a retry round makes zero progress so repeated failures
-        // never spin through paid API calls or bloat cv_evaluations.
+        // Stop immediately in BOTH unscored and retry_failed modes when a round makes
+        // zero progress (e.g. bad model ID, quota limit, or repeating error) so we never
+        // burn paid calls or write dozens of failed rows across the whole pool.
         const madeProgress = roundScored + roundUnreadable > 0
-        if (mode === 'retry_failed' && !madeProgress) {
+        if (!madeProgress) {
           stoppedNoProgress = true
           break
         }
-        if (prevRemaining !== null && remaining >= prevRemaining && !madeProgress) {
+        if (prevRemaining !== null && remaining >= prevRemaining) {
           stoppedNoProgress = true
           break
         }

@@ -56,6 +56,25 @@ describe('stripCvPii', () => {
     expect(stripped).not.toContain('0300-1112233')
     expect(stripped).toContain('[PHONE]')
   })
+
+  it('preserves hyphen/dot month-year date ranges and still redacts a phone directly after a year range', () => {
+    const raw = [
+      'Sales Rep 01-2019 - 12-2021',
+      'Team Lead 2019-01 - 2021-12',
+      'CSR 03.2020 - 08.2022',
+      '2019 - 2021 0300-1112233',
+      '2020 - 2023 +92 311 4445566',
+    ].join('\n')
+
+    const stripped = stripCvPii(raw)
+    expect(stripped).toContain('01-2019 - 12-2021')
+    expect(stripped).toContain('2019-01 - 2021-12')
+    expect(stripped).toContain('03.2020 - 08.2022')
+    expect(stripped).toContain('2019 - 2021 [PHONE]')
+    expect(stripped).toContain('2020 - 2023 [PHONE]')
+    expect(stripped).not.toContain('0300-1112233')
+    expect(stripped).not.toContain('4445566')
+  })
 })
 
 describe('csvEscapeCell', () => {
