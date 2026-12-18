@@ -42,8 +42,9 @@ from unnest(array[
   'consented_at', 'consent_version', 'token_hash', 'candidate_id', 'status'
 ]) as col;
 
--- 5. List all RLS policies on the 3 tables (every policy must target {authenticated})
-select tablename, policyname, cmd, roles
+-- 5. List all RLS policies on the 3 tables (every policy must target {authenticated};
+--    hr_insert_screening_sessions must enforce status = 'invited' and null consent/timestamps)
+select tablename, policyname, cmd, roles, with_check
 from pg_policies
 where schemaname = 'public'
   and tablename in ('screening_sessions', 'screening_answers', 'call_evaluations')

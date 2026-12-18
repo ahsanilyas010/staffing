@@ -7,21 +7,36 @@ import {
 import { purgeExpiredVoiceRecordings } from '../voiceRetention'
 import { runVoiceSessionEvaluation } from '../voiceSessionServer'
 
+const EXPIRED_UUID = '11111111-1111-4111-8111-111111111111'
+const HIRED_UUID = '22222222-2222-4222-8222-222222222222'
+const ORPHAN_UUID = '33333333-3333-4333-8333-333333333333'
+const LIVE_UUID = '44444444-4444-4444-8444-444444444444'
+
 describe('Step 4 audio integrity & hardening', () => {
   it('generates unique per-attempt storage paths and rejects legacy/tampered paths', () => {
-    const sid = '11111111-1111-4111-8111-111111111111'
-    const p1 = buildAttemptStoragePath(sid, 'intro', 'webm')
-    const p2 = buildAttemptStoragePath(sid, 'intro', 'webm')
+    const p1 = buildAttemptStoragePath(EXPIRED_UUID, 'intro', 'webm')
+    const p2 = buildAttemptStoragePath(EXPIRED_UUID, 'intro', 'webm')
 
     expect(p1).not.toBe(p2)
-    expect(isValidAttemptStoragePath(p1, sid, 'intro')).toBe(true)
-    expect(isValidAttemptStoragePath(p2, sid, 'intro')).toBe(true)
+    expect(isValidAttemptStoragePath(p1, EXPIRED_UUID, 'intro')).toBe(true)
+    expect(isValidAttemptStoragePath(p2, EXPIRED_UUID, 'intro')).toBe(true)
 
-    // Reject fixed path without attempt id, wrong task, path traversal, wrong extension
-    expect(isValidAttemptStoragePath(`sessions/${sid}/intro.webm`, sid, 'intro')).toBe(false)
-    expect(isValidAttemptStoragePath(p1, sid, 'read_aloud')).toBe(false)
-    expect(isValidAttemptStoragePath(`sessions/${sid}/../other/intro_0123456789abcdef.webm`, sid, 'intro')).toBe(false)
-    expect(isValidAttemptStoragePath(`sessions/${sid}/intro_0123456789abcdef.exe`, sid, 'intro')).toBe(false)
+    expect(isValidAttemptStoragePath(`sessions/${EXPIRED_UUID}/intro.webm`, EXPIRED_UUID, 'intro')).toBe(false)
+    expect(isValidAttemptStoragePath(p1, EXPIRED_UUID, 'read_aloud')).toBe(false)
+    expect(
+      isValidAttemptStoragePath(
+        `sessions/${EXPIRED_UUID}/../other/intro_0123456789abcdef.webm`,
+        EXPIRED_UUID,
+        'intro'
+      )
+    ).toBe(false)
+    expect(
+      isValidAttemptStoragePath(
+        `sessions/${EXPIRED_UUID}/intro_0123456789abcdef.exe`,
+        EXPIRED_UUID,
+        'intro'
+      )
+    ).toBe(false)
   })
 
   it('refuses to score when downloaded storage bytes do not match confirmed SHA-256 hash', async () => {
@@ -42,7 +57,7 @@ describe('Step 4 audio integrity & hardening', () => {
               eq: () => ({
                 single: async () => ({
                   data: {
-                    id: 'sess-1',
+                    id: EXPIRED_UUID,
                     candidate_id: 'cand-1',
                     role_track: 'bpo_sales',
                     question_set_version: 'v1-set-a',
@@ -63,7 +78,7 @@ describe('Step 4 audio integrity & hardening', () => {
                     {
                       id: 'ans-1',
                       task_key: 'intro',
-                      storage_path: 'sessions/sess-1/intro_0123456789abcdef.webm',
+                      storage_path: `sessions/${EXPIRED_UUID}/intro_0123456789abcdef.webm`,
                       mime_type: 'audio/webm',
                       file_size_bytes: originalBytes.length,
                       duration_seconds: 12,
@@ -104,7 +119,7 @@ describe('Step 4 audio integrity & hardening', () => {
     }
 
     const res = await runVoiceSessionEvaluation(fakeSupabase as never, {
-      sessionId: 'sess-1',
+      sessionId: EXPIRED_UUID,
       evaluatedBy: null,
     })
 
@@ -115,9 +130,10 @@ describe('Step 4 audio integrity & hardening', () => {
     vi.unstubAllEnvs()
   })
 
-  it('purges non-hired expired recordings and orphaned storage folders while preserving hired candidates', async () => {
+  it('purges expired sessions, orphaned UUID folders, and stale unconfirmed retakes while ignoring non-UUID placeholders and preserving hired candidates', async () => {
     const removedBatches: string[][] = []
     const purgedSessionIds: string[] = []
+    const queriedIds: string[][] = []
     const nowMs = Date.parse('2026-12-18T12:00:00.000Z')
 
     const fakeSupabase = {
@@ -127,10 +143,13 @@ describe('Step 4 audio integrity & hardening', () => {
             select: (cols: string) => {
               if (cols === 'id') {
                 return {
-                  in: async () => ({
-                    data: [{ id: 'sess-expired' }, { id: 'sess-hired' }],
-                    error: null,
-                  }),
+                  in: async (_col: string, ids: string[]) => {
+                    queriedIds.push(ids)
+                    return {
+                      data: [{ id: EXPIRED_UUID }, { id: HIRED_UUID }, { id: LIVE_UUID }],
+                      error: null,
+                    }
+                  },
                 }
               }
               return {
@@ -139,13 +158,13 @@ describe('Step 4 audio integrity & hardening', () => {
                     limit: async () => ({
                       data: [
                         {
-                          id: 'sess-expired',
+                          id: EXPIRED_UUID,
                           status: 'evaluated',
                           created_at: '2026-01-01T00:00:00.000Z',
                           candidates: { stage: { stage_type: 'rejected' } },
                         },
                         {
-                          id: 'sess-hired',
+                          id: HIRED_UUID,
                           status: 'evaluated',
                           created_at: '2026-01-01T00:00:00.000Z',
                           candidates: { stage: { stage_type: 'hired' } },
@@ -170,9 +189,13 @@ describe('Step 4 audio integrity & hardening', () => {
             select: () => ({
               eq: async (_col: string, sid: string) => ({
                 data:
-                  sid === 'sess-expired'
-                    ? [{ storage_path: 'sessions/sess-expired/intro_0123456789abcdef.webm' }]
+                  sid === EXPIRED_UUID
+                    ? [{ storage_path: `sessions/${EXPIRED_UUID}/intro_0123456789abcdef.webm` }]
                     : [],
+                error: null,
+              }),
+              in: async () => ({
+                data: [{ storage_path: `sessions/${LIVE_UUID}/intro_confirmed0000001.webm` }],
                 error: null,
               }),
             }),
@@ -189,13 +212,40 @@ describe('Step 4 audio integrity & hardening', () => {
           list: async (prefix: string) => {
             if (prefix === 'sessions') {
               return {
-                data: [{ name: 'sess-expired' }, { name: 'sess-orphan' }],
+                data: [
+                  { name: '.emptyFolderPlaceholder' },
+                  { name: EXPIRED_UUID },
+                  { name: ORPHAN_UUID },
+                  { name: LIVE_UUID },
+                ],
                 error: null,
               }
             }
-            if (prefix === 'sessions/sess-orphan') {
+            if (prefix === `sessions/${EXPIRED_UUID}`) {
               return {
-                data: [{ name: 'intro_aaaaaaaaaaaaaaaa.webm' }],
+                data: [
+                  { name: 'intro_0123456789abcdef.webm', created_at: '2026-01-01T00:00:00.000Z' },
+                  { name: 'intro_unconfirmed_old1.webm', created_at: '2026-01-01T00:00:00.000Z' },
+                ],
+                error: null,
+              }
+            }
+            if (prefix === `sessions/${ORPHAN_UUID}`) {
+              return {
+                data: [{ name: 'intro_aaaaaaaaaaaaaaaa.webm', created_at: '2026-06-01T00:00:00.000Z' }],
+                error: null,
+              }
+            }
+            if (prefix === `sessions/${LIVE_UUID}`) {
+              return {
+                data: [
+                  // Confirmed answer: MUST be kept
+                  { name: 'intro_confirmed0000001.webm', created_at: '2026-12-10T00:00:00.000Z' },
+                  // Unconfirmed retake >24h old: MUST be deleted
+                  { name: 'intro_abandoned_old001.webm', created_at: '2026-12-16T00:00:00.000Z' },
+                  // Unconfirmed retake <24h old (in-flight): MUST be kept
+                  { name: 'intro_inflight_fresh01.webm', created_at: '2026-12-18T11:30:00.000Z' },
+                ],
                 error: null,
               }
             }
@@ -211,14 +261,78 @@ describe('Step 4 audio integrity & hardening', () => {
       nowMs,
     })
 
+    // Non-UUID placeholder must NEVER be sent in `.in('id', ...)`
+    expect(queriedIds.flat()).not.toContain('.emptyFolderPlaceholder')
     expect(res.sessionsMatched).toBe(1)
-    expect(res.filesDeleted).toBe(1)
+    expect(res.filesDeleted).toBe(2) // confirmed + unconfirmed attempt in expired folder
     expect(res.orphanedFilesDeleted).toBe(1)
+    expect(res.unconfirmedFilesDeleted).toBe(1) // only the >24h abandoned upload in live folder
     expect(res.errors).toEqual([])
-    expect(purgedSessionIds).toEqual(['sess-expired'])
+    expect(purgedSessionIds).toEqual([EXPIRED_UUID])
     expect(removedBatches).toEqual([
-      ['sessions/sess-expired/intro_0123456789abcdef.webm'],
-      ['sessions/sess-orphan/intro_aaaaaaaaaaaaaaaa.webm'],
+      [
+        `sessions/${EXPIRED_UUID}/intro_0123456789abcdef.webm`,
+        `sessions/${EXPIRED_UUID}/intro_unconfirmed_old1.webm`,
+      ],
+      [`sessions/${ORPHAN_UUID}/intro_aaaaaaaaaaaaaaaa.webm`],
+      [`sessions/${LIVE_UUID}/intro_abandoned_old001.webm`],
     ])
+  })
+
+  it('aborts orphan and unconfirmed cleanup without deleting ANY file when database lookup fails', async () => {
+    const removeSpy = vi.fn(async () => ({ error: null }))
+    const nowMs = Date.parse('2026-12-18T12:00:00.000Z')
+
+    const fakeSupabase = {
+      from: (table: string) => {
+        if (table === 'screening_sessions') {
+          return {
+            select: (cols: string) => {
+              if (cols === 'id') {
+                return {
+                  in: async () => ({
+                    data: null,
+                    error: { message: 'connection reset' },
+                  }),
+                }
+              }
+              return {
+                is: () => ({
+                  lte: () => ({
+                    limit: async () => ({ data: [], error: null }),
+                  }),
+                }),
+              }
+            },
+          }
+        }
+        throw new Error(`Unexpected table ${table}`)
+      },
+      storage: {
+        from: () => ({
+          remove: removeSpy,
+          list: async (prefix: string) => {
+            if (prefix === 'sessions') {
+              return {
+                data: [{ name: LIVE_UUID }, { name: ORPHAN_UUID }],
+                error: null,
+              }
+            }
+            return { data: [{ name: 'intro_0123456789abcdef.webm' }], error: null }
+          },
+        }),
+      },
+    }
+
+    const res = await purgeExpiredVoiceRecordings(fakeSupabase as never, {
+      retentionDays: 180,
+      dryRun: false,
+      nowMs,
+    })
+
+    expect(removeSpy).not.toHaveBeenCalled()
+    expect(res.orphanedFilesDeleted).toBe(0)
+    expect(res.unconfirmedFilesDeleted).toBe(0)
+    expect(res.errors[0]).toMatch(/Aborting orphan & unconfirmed cleanup/i)
   })
 })

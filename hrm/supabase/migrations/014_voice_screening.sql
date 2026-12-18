@@ -90,6 +90,13 @@ create policy "hr_insert_screening_sessions" on public.screening_sessions
   with check (
     public.hr_can_write()
     and (invited_by is null or invited_by = auth.uid())
+    and status = 'invited'
+    and consented_at is null
+    and consent_version is null
+    and started_at is null
+    and submitted_at is null
+    and evaluated_at is null
+    and audio_purged_at is null
   );
 
 drop policy if exists "hr_update_screening_sessions" on public.screening_sessions;
