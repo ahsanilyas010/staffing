@@ -2,32 +2,20 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireHrAccess } from '@/lib/auth/guards'
 import { logActivity } from '@/lib/activity'
 import { findCandidateIdsByPhone } from '@/lib/candidatesByPhone'
-import { CHECKIN_GENERIC_ERROR, checkinRateLimiter } from '@/lib/checkin'
+import { CHECKIN_GENERIC_ERROR } from '@/lib/checkin'
 import { normalizePhone } from '@/lib/phone'
-import { clientIpFromHeaders } from '@/lib/rateLimit'
 
-// Kiosk check-in security rules:
-//   1. Requires an authenticated HR staff session with write access (no unauthenticated access).
-//   2. Rate-limited per HR session + IP to prevent phone-number probing at a shared kiosk.
-//   3. Returns ONE identical generic error for unknown numbers, invalid input, or no nearby
-//      interview — never revealing whether a phone number exists in `candidates`.
-//   4. Returns zero candidate PII (no full name) on check-in confirmation.
+// Check-in lock rules:
+//   1. Requires an authenticated HR staff session with write access (no public access).
+//   2. Returns ONE identical generic error for unknown numbers, malformed input, or no
+//      nearby interview — preventing phone-number enumeration.
+//   3. Returns zero candidate PII (no full name) on check-in confirmation.
+//   Note: Do not deploy this page on an unattended lobby tablet — a dedicated kiosk
+//   credential with check-in-only scope belongs in Step 5.
 
 export async function POST(request: NextRequest) {
   const auth = await requireHrAccess('write')
   if (!auth.ok) return auth.response
-
-  const ip = clientIpFromHeaders(request.headers)
-  const limitResult = checkinRateLimiter.check(`${auth.user.id}:${ip}`)
-  if (!limitResult.allowed) {
-    return NextResponse.json(
-      { error: 'Too many check-in attempts — please wait a moment or see the front desk.' },
-      {
-        status: 429,
-        headers: { 'Retry-After': String(limitResult.retryAfterSeconds) },
-      }
-    )
-  }
 
   const body = await request.json().catch(() => null)
   const rawPhone = typeof body?.phone === 'string' ? body.phone.trim() : ''
@@ -72,7 +60,7 @@ export async function POST(request: NextRequest) {
     entityId: interview.id,
     actor: auth.user.id,
     action: 'checked_in',
-    reason: 'Kiosk check-in',
+    reason: 'HR check-in',
   })
 
   return NextResponse.json({

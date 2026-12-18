@@ -1,10 +1,9 @@
 import { redirect } from 'next/navigation'
+import { hasHrLevel } from '@/lib/auth/guards'
 import { createClient } from '@/lib/supabase/server'
 import CheckinKiosk from '@/components/CheckinKiosk'
 
 export const dynamic = 'force-dynamic'
-
-const WRITE_ROLES = new Set(['admin', 'recruiter', 'hiring_manager'])
 
 export default async function CheckinPage() {
   const supabase = createClient()
@@ -17,7 +16,7 @@ export default async function CheckinPage() {
     .eq('id', user.id)
     .maybeSingle()
 
-  if (!hrUser || !WRITE_ROLES.has(hrUser.role)) {
+  if (!hasHrLevel(hrUser?.role, 'write')) {
     redirect('/pipeline')
   }
 
