@@ -6,7 +6,7 @@
 // before piloting so every candidate hears the exact same audio across Android
 // and iPhone (no uneven browser text-to-speech fallback).
 
-export const CONSENT_VERSION = 'voice-consent-v1'
+export const CONSENT_VERSION = 'voice-consent-v2'
 export const RETENTION_DAYS_DEFAULT = 180
 
 export const VOICE_TASK_KEYS = [
@@ -75,7 +75,7 @@ export const CONSENT_COPY = {
       'Your microphone audio for 7 short spoken tasks will be recorded and securely stored by Assorted Staffing.',
       'An AI assistant helps our HR team transcribe and score communication criteria, but a real HR person reviews every screening and makes every hiring decision.',
       'Please speak naturally in English — do not read prepared scripts (except for the read-aloud step) and complete this alone in a quiet spot.',
-      `If you are not hired, your recordings are kept for up to ${RETENTION_DAYS_DEFAULT} days and then deleted. You may ask HR to withdraw your screening at any time.`,
+      `If you are not hired, your recordings are kept for up to ${RETENTION_DAYS_DEFAULT} days and then deleted. You may ask HR at any time to withdraw your screening and delete your recordings.`,
     ],
     checkboxLabel: 'I understand and agree to record my voice responses for recruitment review.',
     startButton: 'Agree & Continue to Mic Check',
@@ -88,7 +88,7 @@ export const CONSENT_COPY = {
       'آپ کے مائیکروفون سے 7 مختصر سوالات کے جوابات ریکارڈ کیے جائیں گے اور Assorted Staffing کے محفوظ سسٹم میں رکھے جائیں گے۔',
       'ایک AI اسسٹنٹ HR ٹیم کی مدد کے لیے آواز کا جائزہ لیتا ہے، لیکن ہر فیصلہ ایک حقیقی HR نمائندہ خود سن کر کرتا ہے۔ AI کسی کو مسترد نہیں کرتا۔',
       'براہ کرم انگریزی میں فطری انداز سے بولیں — لکھا ہوا اسکرپٹ نہ پڑھیں (سوائے Read Aloud مرحلے کے) اور کسی پرسکون جگہ اکیلے مکمل کریں۔',
-      `اگر آپ کا انتخاب نہیں ہوتا تو آپ کی ریکارڈنگز زیادہ سے زیادہ ${RETENTION_DAYS_DEFAULT} دن تک محفوظ رکھی جائیں گی اور پھر حذف کر دی جائیں گی۔`,
+      `اگر آپ کا انتخاب نہیں ہوتا تو آپ کی ریکارڈنگز زیادہ سے زیادہ ${RETENTION_DAYS_DEFAULT} دن تک محفوظ رکھی جائیں گی اور پھر حذف کر دی جائیں گی۔ آپ کسی بھی وقت HR سے اپنی اسکریننگ واپس لینے اور ریکارڈنگز حذف کرنے کی درخواست کر سکتے ہیں۔`,
     ],
     checkboxLabel: 'میں سمجھتا/سمجھتی ہوں اور بھرتی کے جائزے کے لیے اپنی آواز ریکارڈ کروانے پر رضامند ہوں۔',
     startButton: 'رضامندی دیں اور مائیک چیک پر جائیں',

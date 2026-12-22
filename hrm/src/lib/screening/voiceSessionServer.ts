@@ -62,6 +62,15 @@ export interface RunVoiceEvaluationResult {
   errorText: string | null
 }
 
+function withdrawnResult(sessionId: string): RunVoiceEvaluationResult {
+  return {
+    sessionId,
+    evaluationId: null,
+    outcome: 'failed',
+    errorText: 'This screening was withdrawn, so it is not scored.',
+  }
+}
+
 export async function runVoiceSessionEvaluation(
   serviceSupabase: SupabaseClient,
   params: {
@@ -88,6 +97,8 @@ export async function runVoiceSessionEvaluation(
   }
 
   const session = sessionData as SessionEvalTarget
+
+  if (session.status === 'withdrawn') return withdrawnResult(session.id)
 
   const { data: answerRows, error: answersErr } = await serviceSupabase
     .from('screening_answers')
@@ -304,17 +315,40 @@ export async function runVoiceSessionEvaluation(
       .select('id')
       .single()
 
-    if (insertErr) {
-      throw new Error(`Could not save evaluation row: ${insertErr.message}`)
+    if (insertErr || !inserted) {
+      throw new Error(`Could not save evaluation row: ${insertErr?.message ?? 'empty response'}`)
     }
 
-    await serviceSupabase
+    // Scoring takes a minute or more. If the candidate withdrew meanwhile, the
+    // session no longer matches here and the result must not be kept.
+    const { data: stillOpen, error: statusErr } = await serviceSupabase
       .from('screening_sessions')
       .update({
         status: 'evaluated',
         evaluated_at: new Date().toISOString(),
       })
       .eq('id', session.id)
+      .in('status', ['submitted', 'evaluated'])
+      .select('id')
+    if (statusErr) {
+      console.error('[voice-evaluate] Could not mark the session as evaluated', {
+        sessionId: session.id,
+        error: statusErr.message,
+      })
+    } else if (!stillOpen || stillOpen.length === 0) {
+      const { error: discardErr } = await serviceSupabase
+        .from('call_evaluations')
+        .delete()
+        .eq('id', inserted.id)
+      if (discardErr) {
+        console.error('[voice-evaluate] Could not discard the result of a withdrawn session', {
+          sessionId: session.id,
+          evaluationId: inserted.id,
+          error: discardErr.message,
+        })
+      }
+      return withdrawnResult(session.id)
+    }
 
     // Idempotent billable usage record keyed by screening session so re-running
     // evaluation or clicking "Evaluate pending" twice never double-bills.
@@ -332,7 +366,7 @@ export async function runVoiceSessionEvaluation(
 
     return {
       sessionId: session.id,
-      evaluationId: inserted?.id ?? null,
+      evaluationId: inserted.id,
       outcome: 'scored',
       errorText: null,
     }
