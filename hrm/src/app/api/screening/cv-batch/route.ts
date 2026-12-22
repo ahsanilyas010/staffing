@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireHrAccess } from '@/lib/auth/guards'
+import { ASSORTED_COMPANY_ID } from '@/lib/company/defaultCompany'
 import { CV_BUCKET } from '@/lib/cv'
+import { recordUsageEvent } from '@/lib/metering/usageLedger'
 import { evaluateCv, getCvEvaluatorConfig } from '@/lib/providers/cvEvaluator'
 import { extractCvTextFromBuffer } from '@/lib/screening/cvTextExtractor'
 import { CV_CRITERIA_VERSION, CV_SCHEMA_VERSION } from '@/lib/screening/rubrics'
 import { isSafeCvStoragePath, stripCvPii } from '@/lib/screening/textUtils'
 import type { CvEvaluationOutcome } from '@/lib/screening/types'
+import { createServiceClient } from '@/lib/supabase/service'
 
 export const maxDuration = 60
 
@@ -58,11 +61,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 })
   }
 
-  // Query only 001–007 safe columns so Step 3 works cleanly before 009 is applied
+  // Query only 001–007 safe columns; read opt-outs from candidate_opt_outs (015).
   const [
     { data: candidates, error: candErr },
     { data: existingEvals, error: evalErr },
-    { data: dncTags },
+    { data: optOutRows, error: optOutErr },
   ] = await Promise.all([
     auth.supabase
       .from('candidates')
@@ -75,9 +78,10 @@ export async function POST(request: NextRequest) {
       .eq('criteria_version', CV_CRITERIA_VERSION)
       .order('created_at', { ascending: false }),
     auth.supabase
-      .from('candidate_tags')
-      .select('candidate_id, tags!inner(name)')
-      .eq('tags.name', 'Do Not Contact'),
+      .from('candidate_opt_outs')
+      .select('candidate_id')
+      .eq('company_id', ASSORTED_COMPANY_ID)
+      .eq('channel', 'all'),
   ])
 
   if (candErr) {
@@ -94,8 +98,19 @@ export async function POST(request: NextRequest) {
       { status: missingTable ? 503 : 500 }
     )
   }
+  if (optOutErr) {
+    const missingTable = optOutErr.code === '42P01' || optOutErr.code === 'PGRST205'
+    return NextResponse.json(
+      {
+        error: missingTable
+          ? 'The candidate_opt_outs table does not exist yet — run migration 015_companies_and_outreach.sql before running CV scoring.'
+          : 'Could not verify candidate opt-outs (fail-closed); CV scoring aborted.',
+      },
+      { status: missingTable ? 503 : 500 }
+    )
+  }
 
-  const dncSet = new Set((dncTags ?? []).map((t: { candidate_id: string }) => t.candidate_id))
+  const dncSet = new Set((optOutRows ?? []).map((t: { candidate_id: string }) => t.candidate_id))
 
   // Latest evaluation per candidate for the active criteria version
   const latestByCandidate = new Map<string, ExistingEvalLite>()
@@ -116,6 +131,7 @@ export async function POST(request: NextRequest) {
   }
 
   const isFailed = (c: CandidateBatchRow): boolean => {
+    if (dncSet.has(c.id)) return false
     const latest = latestByCandidate.get(c.id)
     return Boolean(latest && latest.outcome === 'failed' && latest.cv_file_path === c.cv_file_path)
   }
@@ -125,7 +141,7 @@ export async function POST(request: NextRequest) {
   let queue: CandidateBatchRow[] = []
   if (body.mode === 'rescore_ids') {
     const wanted = new Set(body.candidateIds ?? [])
-    queue = allWithCv.filter((c) => wanted.has(c.id)).slice(0, body.limit)
+    queue = allWithCv.filter((c) => !dncSet.has(c.id) && wanted.has(c.id)).slice(0, body.limit)
   } else if (body.mode === 'retry_failed') {
     queue = allWithCv.filter((c) => !excluded.has(c.id) && isFailed(c)).slice(0, body.limit)
   } else {
@@ -204,25 +220,44 @@ export async function POST(request: NextRequest) {
         experienceHint: candidate.experience_years,
       })
 
-      const { error: insertErr } = await auth.supabase.from('cv_evaluations').insert({
-        candidate_id: candidate.id,
-        criteria_version: CV_CRITERIA_VERSION,
-        cv_file_path: cvPath,
-        cv_file_hash: fileHash,
-        outcome: 'scored',
-        error_text: null,
-        schema_version: CV_SCHEMA_VERSION,
-        criterion_scores: evalResult.criterionScores,
-        evidence_quotes: evalResult.evidenceQuotes,
-        extracted_signals: evalResult.extractedSignals,
-        parsed_summary: evalResult.parsedSummary,
-        model_id: evalResult.modelId,
-        evaluated_by: auth.user.id,
-      })
+      const { data: savedEval, error: insertErr } = await auth.supabase
+        .from('cv_evaluations')
+        .insert({
+          candidate_id: candidate.id,
+          criteria_version: CV_CRITERIA_VERSION,
+          cv_file_path: cvPath,
+          cv_file_hash: fileHash,
+          outcome: 'scored',
+          error_text: null,
+          schema_version: CV_SCHEMA_VERSION,
+          criterion_scores: evalResult.criterionScores,
+          evidence_quotes: evalResult.evidenceQuotes,
+          extracted_signals: evalResult.extractedSignals,
+          parsed_summary: evalResult.parsedSummary,
+          model_id: evalResult.modelId,
+          evaluated_by: auth.user.id,
+        })
+        .select('id')
+        .maybeSingle()
 
       if (insertErr) {
         throw new Error(`Could not save evaluation: ${insertErr.message}`)
       }
+
+      // Idempotent billable usage record keyed by candidate + CV content hash
+      // so re-scoring the exact same CV file never bills twice.
+      const serviceSupabase = createServiceClient()
+      await recordUsageEvent(serviceSupabase, {
+        companyId: ASSORTED_COMPANY_ID,
+        eventType: 'cv_score',
+        referenceKey: `cv:${candidate.id}:${fileHash ?? cvPath}`,
+        quantity: 1,
+        provider: 'gemini',
+        modelOrChannel: evalResult.modelId,
+        referenceType: 'cv_evaluation',
+        referenceId: (savedEval?.id as string | undefined) ?? null,
+        createdBy: auth.user.id,
+      })
 
       return { candidate_id: candidate.id, outcome: 'scored' }
     } catch (err) {
