@@ -4,6 +4,7 @@ import { sendEmail } from '@/lib/providers/email'
 import { logActivity } from '@/lib/activity'
 import { escapeHtml, safeHttpUrl } from '@/lib/security'
 import { appUrl } from '@/lib/appUrl'
+import { checkCandidateOptOut } from '@/lib/outreach/optOut'
 
 // Every value below comes from the database (a candidate's name, a job title)
 // and is escaped before it is placed in the HTML.
@@ -45,7 +46,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
 
   const { data: application } = await supabase
     .from('applications')
-    .select('id, candidate_id, candidates(first_name, last_name, email), jobs(title, entities(name))')
+    .select('id, candidate_id, candidates(first_name, last_name, email, phone_e164), jobs(title, entities(name))')
     .eq('id', params.id)
     .single()
 
@@ -56,6 +57,19 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
 
   if (!candidate?.email) {
     return NextResponse.json({ error: 'This candidate has no email on file' }, { status: 400 })
+  }
+
+  const optOut = await checkCandidateOptOut(supabase, {
+    candidateId: application.candidate_id,
+    channel: 'email',
+    phoneE164: candidate.phone_e164,
+    email: candidate.email,
+  })
+  if (optOut.optedOut) {
+    return NextResponse.json(
+      { error: `Do not contact this candidate. ${optOut.reason ?? ''}`.trim() },
+      { status: 409 }
+    )
   }
 
   const link = appUrl(`/schedule/${application.id}`)

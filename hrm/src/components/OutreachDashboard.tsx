@@ -5,6 +5,7 @@ import Link from 'next/link'
 import {
   ArrowDown,
   ArrowUp,
+  Ban,
   Check,
   CheckCircle2,
   ClipboardList,
@@ -50,6 +51,8 @@ export interface OutreachTaskItem {
     phone: string | null
     email: string | null
   } | null
+  /** Whether staff may message this person. 'unverified': the opt-out list did not load. */
+  contact: 'allowed' | 'opted_out' | 'unverified'
 }
 
 interface Props {
@@ -59,6 +62,7 @@ interface Props {
   initialTasks: OutreachTaskItem[]
   initialMonth: string
   initialUsageSummary: MonthlyUsageSummary
+  initialUsageFailed: boolean
 }
 
 const CHANNEL_LABELS: Record<OutreachChannel, { title: string; subtitle: string }> = {
@@ -87,6 +91,7 @@ export default function OutreachDashboard({
   initialTasks,
   initialMonth,
   initialUsageSummary,
+  initialUsageFailed,
 }: Props) {
   const isAdmin = hrRole === 'admin'
   const canWrite = hrRole === 'admin' || hrRole === 'recruiter' || hrRole === 'hiring_manager'
@@ -111,6 +116,7 @@ export default function OutreachDashboard({
   const [month, setMonth] = useState(initialMonth)
   const [usageSummary, setUsageSummary] = useState(initialUsageSummary)
   const [loadingUsage, setLoadingUsage] = useState(false)
+  const [usageFailed, setUsageFailed] = useState(initialUsageFailed)
   const [pricingDraft, setPricingDraft] = useState<CompanyPricingSettings>(company.pricingSettings)
   const [savingPricing, setSavingPricing] = useState(false)
   const [pricingMsg, setPricingMsg] = useState<string | null>(null)
@@ -223,9 +229,11 @@ export default function OutreachDashboard({
     try {
       const res = await fetch(`/api/metering/usage?month=${encodeURIComponent(nextMonth)}`)
       const json = await res.json().catch(() => ({}))
-      if (res.ok && json.summary) {
-        setUsageSummary(json.summary as MonthlyUsageSummary)
-      }
+      if (!res.ok || !json.summary) throw new Error('Usage did not load')
+      setUsageSummary(json.summary as MonthlyUsageSummary)
+      setUsageFailed(false)
+    } catch {
+      setUsageFailed(true)
     } finally {
       setLoadingUsage(false)
     }
@@ -344,14 +352,16 @@ export default function OutreachDashboard({
 
                   {canWrite && t.status === 'open' && (
                     <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={busyTaskId === t.id}
-                        onClick={() => void updateTaskStatus(t.id, 'done')}
-                        className="btn-primary text-xs py-1.5"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Mark Done
-                      </button>
+                      {t.contact === 'allowed' && (
+                        <button
+                          type="button"
+                          disabled={busyTaskId === t.id}
+                          onClick={() => void updateTaskStatus(t.id, 'done')}
+                          className="btn-primary text-xs py-1.5"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Mark Done
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={busyTaskId === t.id}
@@ -364,40 +374,51 @@ export default function OutreachDashboard({
                   )}
                 </div>
 
-                {t.instructions && (
-                  <p className="text-xs text-amber-800 bg-amber-50 rounded-lg px-3 py-2">
-                    {t.instructions}
+                {t.status === 'open' && t.contact !== 'allowed' ? (
+                  <p className="flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800">
+                    <Ban className="h-3.5 w-3.5 shrink-0" />
+                    {t.contact === 'opted_out'
+                      ? 'This person is marked Do Not Contact. Do not send this message. Dismiss the task.'
+                      : 'Could not check whether this person opted out. Reload the page before you send anything.'}
                   </p>
-                )}
-
-                <pre className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 whitespace-pre-wrap font-sans">
-                  {t.draft_message}
-                </pre>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void copyDraft(t.id, t.draft_message)}
-                    className="btn-ghost border border-slate-200 text-xs py-1.5"
-                  >
-                    {copiedId === t.id ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-600" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
+                ) : (
+                  <>
+                    {t.instructions && (
+                      <p className="text-xs text-amber-800 bg-amber-50 rounded-lg px-3 py-2">
+                        {t.instructions}
+                      </p>
                     )}
-                    {copiedId === t.id ? 'Copied Draft' : 'Copy Draft Message'}
-                  </button>
-                  {t.action_url && (
-                    <a
-                      href={t.action_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn-ghost text-xs py-1.5"
-                    >
-                      Open Link <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                </div>
+
+                    <pre className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-xs text-slate-700 whitespace-pre-wrap font-sans">
+                      {t.draft_message}
+                    </pre>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void copyDraft(t.id, t.draft_message)}
+                        className="btn-ghost border border-slate-200 text-xs py-1.5"
+                      >
+                        {copiedId === t.id ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        {copiedId === t.id ? 'Copied Draft' : 'Copy Draft Message'}
+                      </button>
+                      {t.action_url && (
+                        <a
+                          href={t.action_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-ghost text-xs py-1.5"
+                        >
+                          Open Link <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
             ))}
 
@@ -599,6 +620,12 @@ export default function OutreachDashboard({
               <Download className="h-3.5 w-3.5" /> Export Monthly CSV
             </a>
           </div>
+
+          {usageFailed && (
+            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+              Usage for this month did not load, so the numbers below are not right. Reload the page.
+            </p>
+          )}
 
           {/* Summary KPI strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

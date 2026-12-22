@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   FileText, Phone, Mail, MapPin, Star,
@@ -8,7 +8,9 @@ import {
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { moveCandidateStage } from '@/lib/stages'
+import DoNotContactPanel from '@/components/DoNotContactPanel'
 import VoiceInviteButton from '@/components/VoiceInviteButton'
+import type { OptOutCheckResult } from '@/lib/outreach/optOut'
 import { cn, formatDate, formatRelative, scoreColor, initials } from '@/lib/utils'
 import type { Candidate, PipelineStage, Note, Interview } from '@/lib/supabase/types'
 
@@ -25,12 +27,19 @@ interface Props {
   interviews: Interview[]
   cvUrl: string | null
   applications: ApplicationOption[]
+  optOut: OptOutCheckResult
+  canWrite: boolean
+  isAdmin: boolean
 }
 
-export default function CandidateProfile({ candidate: init, stages, notes: initNotes, cvUrl, applications }: Props) {
+export default function CandidateProfile({
+  candidate: init, stages, notes: initNotes, cvUrl, applications, optOut, canWrite, isAdmin,
+}: Props) {
   const router  = useRouter()
   const [candidate, setCandidate] = useState(init)
   const [notes, setNotes]         = useState(initNotes)
+  // The server adds notes too (Do Not Contact), so take the new list after a refresh.
+  useEffect(() => setNotes(initNotes), [initNotes])
   const [noteText, setNoteText]   = useState('')
   const [addingNote, setAddingNote] = useState(false)
   const [movingStage, setMovingStage] = useState(false)
@@ -95,6 +104,13 @@ export default function CandidateProfile({ candidate: init, stages, notes: initN
         <ChevronLeft className="h-4 w-4" /> All candidates
       </Link>
 
+      <DoNotContactPanel
+        candidateId={candidate.id}
+        optOut={optOut}
+        canWrite={canWrite}
+        isAdmin={isAdmin}
+      />
+
       {/* Header card */}
       <div className="card p-6">
         <div className="flex items-start gap-4">
@@ -108,7 +124,12 @@ export default function CandidateProfile({ candidate: init, stages, notes: initN
             </h1>
             <p className="text-slate-500">{candidate.preferred_role ?? 'Role not specified'}</p>
             <div className="mt-3 flex flex-wrap gap-4 text-sm text-slate-600">
-              {candidate.email && (
+              {candidate.email && optOut.optedOut && (
+                <span className="flex items-center gap-1">
+                  <Mail className="h-4 w-4" /> {candidate.email}
+                </span>
+              )}
+              {candidate.email && !optOut.optedOut && (
                 <a href={`mailto:${candidate.email}`} className="flex items-center gap-1 hover:text-brand-600">
                   <Mail className="h-4 w-4" /> {candidate.email}
                 </a>
@@ -128,13 +149,15 @@ export default function CandidateProfile({ candidate: init, stages, notes: initN
 
           {/* Actions */}
           <div className="flex flex-col gap-2 shrink-0 items-end">
-            <VoiceInviteButton
-              candidateId={candidate.id}
-              candidateName={`${candidate.first_name} ${candidate.last_name}`.trim()}
-              candidateEmail={candidate.email}
-              candidatePhone={candidate.phone}
-              applicationId={applications[0]?.id ?? null}
-            />
+            {!optOut.optedOut && (
+              <VoiceInviteButton
+                candidateId={candidate.id}
+                candidateName={`${candidate.first_name} ${candidate.last_name}`.trim()}
+                candidateEmail={candidate.email}
+                candidatePhone={candidate.phone}
+                applicationId={applications[0]?.id ?? null}
+              />
+            )}
             {cvUrl && (
               <a href={cvUrl} target="_blank" rel="noopener" className="btn-ghost text-xs">
                 <FileText className="h-3.5 w-3.5" /> CV
@@ -226,12 +249,16 @@ export default function CandidateProfile({ candidate: init, stages, notes: initN
                   </div>
                   <button
                     onClick={() => sendScheduleEmail(app.id)}
-                    disabled={sending || sent || !candidate.email}
+                    disabled={sending || sent || !candidate.email || optOut.channelsBlocked.some(c => c === 'all' || c === 'email')}
                     className={cn(
                       'btn-primary text-xs',
                       sent && 'bg-emerald-600 hover:bg-emerald-600'
                     )}
-                    title={!candidate.email ? 'Candidate has no email on file' : undefined}
+                    title={
+                      !candidate.email
+                        ? 'Candidate has no email on file'
+                        : optOut.optedOut ? 'This candidate is marked Do Not Contact' : undefined
+                    }
                   >
                     {sent ? (
                       <>
