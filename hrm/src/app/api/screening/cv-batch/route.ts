@@ -9,6 +9,7 @@ import { extractCvTextFromBuffer } from '@/lib/screening/cvTextExtractor'
 import { CV_CRITERIA_VERSION, CV_SCHEMA_VERSION } from '@/lib/screening/rubrics'
 import { isSafeCvStoragePath, stripCvPii } from '@/lib/screening/textUtils'
 import type { CvEvaluationOutcome } from '@/lib/screening/types'
+import { createServiceClient } from '@/lib/supabase/service'
 
 export const maxDuration = 60
 
@@ -64,7 +65,7 @@ export async function POST(request: NextRequest) {
   const [
     { data: candidates, error: candErr },
     { data: existingEvals, error: evalErr },
-    { data: optOutRows },
+    { data: optOutRows, error: optOutErr },
   ] = await Promise.all([
     auth.supabase
       .from('candidates')
@@ -97,6 +98,17 @@ export async function POST(request: NextRequest) {
       { status: missingTable ? 503 : 500 }
     )
   }
+  if (optOutErr) {
+    const missingTable = optOutErr.code === '42P01' || optOutErr.code === 'PGRST205'
+    return NextResponse.json(
+      {
+        error: missingTable
+          ? 'The candidate_opt_outs table does not exist yet — run migration 015_companies_and_outreach.sql before running CV scoring.'
+          : 'Could not verify candidate opt-outs (fail-closed); CV scoring aborted.',
+      },
+      { status: missingTable ? 503 : 500 }
+    )
+  }
 
   const dncSet = new Set((optOutRows ?? []).map((t: { candidate_id: string }) => t.candidate_id))
 
@@ -119,6 +131,7 @@ export async function POST(request: NextRequest) {
   }
 
   const isFailed = (c: CandidateBatchRow): boolean => {
+    if (dncSet.has(c.id)) return false
     const latest = latestByCandidate.get(c.id)
     return Boolean(latest && latest.outcome === 'failed' && latest.cv_file_path === c.cv_file_path)
   }
@@ -128,7 +141,7 @@ export async function POST(request: NextRequest) {
   let queue: CandidateBatchRow[] = []
   if (body.mode === 'rescore_ids') {
     const wanted = new Set(body.candidateIds ?? [])
-    queue = allWithCv.filter((c) => wanted.has(c.id)).slice(0, body.limit)
+    queue = allWithCv.filter((c) => !dncSet.has(c.id) && wanted.has(c.id)).slice(0, body.limit)
   } else if (body.mode === 'retry_failed') {
     queue = allWithCv.filter((c) => !excluded.has(c.id) && isFailed(c)).slice(0, body.limit)
   } else {
@@ -233,7 +246,8 @@ export async function POST(request: NextRequest) {
 
       // Idempotent billable usage record keyed by candidate + CV content hash
       // so re-scoring the exact same CV file never bills twice.
-      await recordUsageEvent(auth.supabase, {
+      const serviceSupabase = createServiceClient()
+      await recordUsageEvent(serviceSupabase, {
         companyId: ASSORTED_COMPANY_ID,
         eventType: 'cv_score',
         referenceKey: `cv:${candidate.id}:${fileHash ?? cvPath}`,

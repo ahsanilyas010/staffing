@@ -12,16 +12,18 @@ export async function POST(request: NextRequest) {
 
   const messageSid = (form.MessageSid ?? form.SmsSid ?? '').trim()
   const messageStatus = (form.MessageStatus ?? form.SmsStatus ?? '').trim()
+  const outreachMessageId = request.nextUrl.searchParams.get('msgId')?.trim() || null
   const errorCode = form.ErrorCode?.trim() || null
   const errorMessage = form.ErrorMessage?.trim() || null
 
-  if (!messageSid || !messageStatus) {
+  if ((!messageSid && !outreachMessageId) || !messageStatus) {
     return NextResponse.json({ ok: true, ignored: true })
   }
 
   const supabase = createServiceClient()
   const result = await handleTwilioDeliveryStatus(supabase, {
     messageSid,
+    outreachMessageId,
     messageStatus,
     errorCode,
     errorMessage,

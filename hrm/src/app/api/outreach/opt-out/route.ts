@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { requireHrAccess } from '@/lib/auth/guards'
 import { ASSORTED_COMPANY_ID } from '@/lib/company/defaultCompany'
 import { recordCandidateOptOut } from '@/lib/outreach/optOut'
+import { createServiceClient } from '@/lib/supabase/service'
 
 const OptOutSchema = z.object({
   candidateId: z.string().uuid(),
@@ -21,7 +22,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid opt-out payload' }, { status: 400 })
   }
 
-  const saved = await recordCandidateOptOut(auth.supabase, {
+  const serviceSupabase = createServiceClient()
+  const saved = await recordCandidateOptOut(serviceSupabase, {
     companyId: ASSORTED_COMPANY_ID,
     candidateId: body.candidateId,
     channel: body.channel,

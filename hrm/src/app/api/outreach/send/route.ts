@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { requireHrAccess } from '@/lib/auth/guards'
 import { ASSORTED_COMPANY_ID } from '@/lib/company/defaultCompany'
 import { sendCandidateOutreach } from '@/lib/outreach/dispatcher'
+import { createServiceClient } from '@/lib/supabase/service'
 
 const SendOutreachSchema = z.object({
   candidateId: z.string().uuid(),
@@ -26,7 +27,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid outreach request payload' }, { status: 400 })
   }
 
-  const result = await sendCandidateOutreach(auth.supabase, {
+  const serviceSupabase = createServiceClient()
+  const result = await sendCandidateOutreach(serviceSupabase, {
     companyId: ASSORTED_COMPANY_ID,
     candidateId: body.candidateId,
     applicationId: body.applicationId ?? null,
