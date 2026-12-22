@@ -20,6 +20,7 @@ export interface FakeSupabaseOptions {
   /** Return an error to make that table operation fail. */
   failOn?: (table: string, op: Operation) => DbError | null
   failRemove?: boolean
+  failUpload?: boolean
   /** Database functions by name; each may change the tables. */
   rpc?: Record<string, (args: Row) => unknown>
 }
@@ -226,6 +227,11 @@ export function createFakeSupabase(opts: FakeSupabaseOptions = {}) {
           if (opts.failRemove) return { data: null, error: { message: 'storage is down' } }
           for (const path of paths) files.delete(path)
           return { data: paths, error: null }
+        },
+        upload: async (path: string, bytes: Uint8Array) => {
+          if (opts.failUpload) return { data: null, error: { message: 'storage is down' } }
+          files.set(path, { created_at: new Date().toISOString(), bytes })
+          return { data: { path }, error: null }
         },
         download: async (path: string) => {
           const file = files.get(path)

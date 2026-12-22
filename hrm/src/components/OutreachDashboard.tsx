@@ -493,7 +493,7 @@ export default function OutreachDashboard({
             })}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-100">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-2 border-t border-slate-100">
             <div>
               <label className="label" htmlFor="daily-cap">
                 Daily Automated Cap
@@ -507,6 +507,23 @@ export default function OutreachDashboard({
                 value={channelDraft.dailyMessageCap}
                 onChange={(e) =>
                   setChannelDraft((p) => ({ ...p, dailyMessageCap: Number(e.target.value) || 1 }))
+                }
+                className="input"
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="daily-call-cap">
+                AI Calls per Day
+              </label>
+              <input
+                id="daily-call-cap"
+                type="number"
+                min={0}
+                max={1000}
+                disabled={!isAdmin}
+                value={channelDraft.dailyCallCap}
+                onChange={(e) =>
+                  setChannelDraft((p) => ({ ...p, dailyCallCap: Number(e.target.value) || 0 }))
                 }
                 className="input"
               />

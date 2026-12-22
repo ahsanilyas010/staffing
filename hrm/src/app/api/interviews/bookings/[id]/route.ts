@@ -1,12 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireHrAccess } from '@/lib/auth/guards'
-import {
-  addCandidateNote,
-  cancelBooking,
-  loadBookingById,
-  sendInterviewMessage,
-} from '@/lib/interviews/bookings'
+import { addCandidateNote } from '@/lib/candidateNotes'
+import { cancelBooking, loadBookingById, sendInterviewMessage } from '@/lib/interviews/bookings'
 import { formatInterviewTime } from '@/lib/interviews/slots'
 import { createServiceClient } from '@/lib/supabase/service'
 

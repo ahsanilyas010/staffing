@@ -9,7 +9,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { checkCallingHoursPkt, loadCompanyConfig } from '@/lib/company/defaultCompany'
 import { sendCandidateOutreach, type SendCandidateOutreachResult } from '@/lib/outreach/dispatcher'
 import { hashSessionToken } from '@/lib/screening/audioSniff'
-import { isMissingTable, sendInterviewMessage, type InterviewSlot } from './bookings'
+import { sendInterviewMessage, type InterviewSlot } from './bookings'
+import { isMissingTable } from '@/lib/supabase/missingTable'
 import { formatInterviewTime, PKT_OFFSET_MS } from './slots'
 
 const HOUR_MS = 60 * 60 * 1000

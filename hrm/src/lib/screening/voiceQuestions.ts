@@ -19,7 +19,13 @@ export const VOICE_TASK_KEYS = [
   'practical_facts',
 ] as const
 
-export type VoiceTaskKey = (typeof VOICE_TASK_KEYS)[number]
+/** An AI phone call is one recording, stored and scored under this key. */
+export const PHONE_TASK_KEY = 'phone_call'
+/** Marks a session that came from a phone call, not from a browser link. */
+export const PHONE_QUESTION_SET_VERSION = 'phone-v1'
+
+/** What a recording can belong to: one of the browser tasks, or a phone call. */
+export type VoiceTaskKey = (typeof VOICE_TASK_KEYS)[number] | typeof PHONE_TASK_KEY
 
 export interface ProductCard {
   name: string

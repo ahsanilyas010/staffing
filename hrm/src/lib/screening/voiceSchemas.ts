@@ -8,16 +8,17 @@
 
 import { z } from 'zod'
 import { VOICE_CRITERIA, type VoiceCriterionKey } from './voiceRubrics'
-import { VOICE_TASK_KEYS, type VoiceTaskKey } from './voiceQuestions'
+import { PHONE_TASK_KEY, VOICE_TASK_KEYS } from './voiceQuestions'
 
 const criterionKeys = VOICE_CRITERIA.map((c) => c.key) as [
   VoiceCriterionKey,
   ...VoiceCriterionKey[],
 ]
-const taskKeys = [...VOICE_TASK_KEYS] as [VoiceTaskKey, ...VoiceTaskKey[]]
 
 export const VoiceCriterionKeySchema = z.enum(criterionKeys)
-export const VoiceTaskKeySchema = z.enum(taskKeys)
+/** What a candidate's browser may upload. A phone call never comes this way. */
+export const VoiceTaskKeySchema = z.enum(VOICE_TASK_KEYS)
+const ScoredTaskKeySchema = z.enum([...VOICE_TASK_KEYS, PHONE_TASK_KEY])
 export const ConfidenceLevelSchema = z.enum(['low', 'medium', 'high'])
 
 const scoreField = z.number().min(0).max(100)
@@ -75,14 +76,14 @@ export const VoiceCriterionConfidenceSchema = z.object({
 
 export const VoiceEvidenceItemSchema = z.object({
   criterion_key: VoiceCriterionKeySchema,
-  task_key: VoiceTaskKeySchema,
+  task_key: ScoredTaskKeySchema,
   timestamp_mmss: timestampField,
   // A silent answer comes back with an empty quote: nothing to show, so drop it.
   quote: clippedText(320).refine((quote) => quote.length > 0, 'Quote is empty'),
 })
 
 export const VoiceTranscriptItemSchema = z.object({
-  task_key: VoiceTaskKeySchema,
+  task_key: ScoredTaskKeySchema,
   transcript: clippedText(4000),
 })
 
@@ -93,7 +94,7 @@ export const ModelIntegrityFlagSchema = z.object({
     'audio_quality_warning',
   ]),
   severity: z.enum(['info', 'warning']),
-  task_key: VoiceTaskKeySchema.nullable(),
+  task_key: ScoredTaskKeySchema.nullable(),
   detail: clippedText(300).refine((detail) => detail.length > 0, 'Detail is empty'),
 })
 
@@ -114,6 +115,17 @@ export const VoiceEvalModelOutputSchema = z.object({
   summary: clippedText(700),
 })
 
+/** Phone calls only: what the candidate said about the call itself. */
+export const CallOutcomeSchema = z.object({
+  consent: z.enum(['yes', 'no', 'unclear']),
+  do_not_call_again: z.boolean(),
+})
+
+export const PhoneEvalModelOutputSchema = VoiceEvalModelOutputSchema.extend({
+  call_outcome: CallOutcomeSchema,
+})
+
+export type CallOutcome = z.infer<typeof CallOutcomeSchema>
 export type VoiceEvidenceItem = z.infer<typeof VoiceEvidenceItemSchema>
 export type VoiceTranscriptItem = z.infer<typeof VoiceTranscriptItemSchema>
 export type ModelIntegrityFlag = z.infer<typeof ModelIntegrityFlagSchema>

@@ -13,6 +13,7 @@ export type IntegrityFlagType =
   | 'near_identical_transcript'
   | 'long_silence_before_every_answer'
   | 'audio_quality_warning'
+  | 'recording_consent_unclear'
 
 export type IntegritySeverity = 'info' | 'warning'
 

@@ -1,6 +1,6 @@
 import InterviewsBoard, { type BoardBooking, type BoardSlot } from '@/components/InterviewsBoard'
 import { hasHrLevel } from '@/lib/auth/guards'
-import { isMissingTable } from '@/lib/interviews/bookings'
+import { isMissingTable } from '@/lib/supabase/missingTable'
 import { PKT_OFFSET_MS } from '@/lib/interviews/slots'
 import { fetchAllRows } from '@/lib/supabase/fetchAll'
 import { createClient } from '@/lib/supabase/server'

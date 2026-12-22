@@ -1,0 +1,422 @@
+// AI phone screening, from HR's click to a saved recording:
+//
+//   calling ──> saving ──> completed   recording saved, ready to score
+//      │                └> declined    did not agree, so everything is deleted
+//      ├──────> no_answer              no conversation took place
+//      └──────> failed                 the call could not be made or saved
+//
+// Vapi's report only tells us to look. The facts come from asking Vapi with our
+// own key, so the webhook, HR's "Check result" and the daily sweep all do the
+// same thing, and doing it twice changes nothing.
+
+import { randomBytes, randomUUID } from 'crypto'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { ASSORTED_COMPANY_ID, checkCallingHoursPkt, loadCompanyConfig } from '@/lib/company/defaultCompany'
+import { isMissingTable } from '@/lib/supabase/missingTable'
+import { recordUsageEvent } from '@/lib/metering/usageLedger'
+import { checkCandidateOptOut } from '@/lib/outreach/optOut'
+import { isPakistanMobile } from '@/lib/phone'
+import {
+  CallRefusedError,
+  deletePhoneCallAtProvider,
+  downloadPhoneCallRecording,
+  fetchPhoneCall,
+  missingPhoneCallSettings,
+  startPhoneCall,
+  type PhoneCallReport,
+} from '@/lib/providers/voice'
+import { getVoiceEvaluatorConfig } from '@/lib/providers/voiceEvaluator'
+import {
+  buildAttemptStoragePath,
+  hashSessionToken,
+  SCREENING_AUDIO_BUCKET,
+  sha256Hex,
+  sniffAudio,
+} from '@/lib/screening/audioSniff'
+import { PHONE_QUESTION_SET_VERSION, PHONE_TASK_KEY } from '@/lib/screening/voiceQuestions'
+import type { BpoRoleId } from '@/lib/screening/voiceRubrics'
+import { runVoiceSessionEvaluation } from '@/lib/screening/voiceSessionServer'
+import { buildCallAssistant, CALL_MAX_SECONDS } from './callScript'
+
+const MINUTE_MS = 60_000
+const DAY_MS = 24 * 60 * MINUTE_MS
+export const MAX_CALLS_PER_WEEK = 3
+/** Same as the bucket's own limit. Five minutes of MP3 is well below it. */
+const MAX_RECORDING_BYTES = 5 * 1024 * 1024
+/** A save that takes longer than this has crashed and may be started again. */
+const SAVE_STALE_MS = 10 * MINUTE_MS
+/** When Vapi never confirmed the call, wait this long before calling it failed. */
+const UNCONFIRMED_MS = 15 * MINUTE_MS
+const GIVE_UP_MS = DAY_MS
+
+export type PhoneCallStatus = 'calling' | 'saving' | 'completed' | 'no_answer' | 'declined' | 'failed'
+
+export interface PhoneCallRow {
+  id: string
+  candidate_id: string
+  application_id: string | null
+  role_track: BpoRoleId
+  session_id: string | null
+  provider_call_id: string | null
+  status: PhoneCallStatus
+  saving_since: string | null
+  duration_seconds: number | null
+  error_text: string | null
+  created_by: string | null
+  created_at: string
+}
+
+export const PHONE_CALL_COLUMNS =
+  'id, candidate_id, application_id, role_track, session_id, provider_call_id, status, saving_since, duration_seconds, error_text, created_by, created_at'
+
+export type StartCallResult = { ok: true; id: string } | { ok: false; status: number; error: string }
+
+const refuse = (status: number, error: string): StartCallResult => ({ ok: false, status, error })
+
+export async function startScreeningCall(
+  serviceSupabase: SupabaseClient,
+  params: {
+    candidateId: string
+    applicationId: string | null
+    roleTrack: BpoRoleId
+    createdBy: string
+    now?: Date
+  }
+): Promise<StartCallResult> {
+  const now = params.now ?? new Date()
+  const missing = missingPhoneCallSettings()
+  if (missing.length > 0) return refuse(503, `AI calls are not set up yet. Missing in Vercel: ${missing.join(', ')}.`)
+
+  const { data: candidate } = await serviceSupabase
+    .from('candidates')
+    .select('id, first_name, email, phone_e164')
+    .eq('id', params.candidateId)
+    .maybeSingle()
+  if (!candidate) return refuse(404, 'Candidate not found')
+  // Phone numbers come from a public form. A foreign or premium number could
+  // make each call expensive.
+  if (!isPakistanMobile(candidate.phone_e164)) {
+    return refuse(400, 'AI calls only go to Pakistani mobile numbers. Please check the phone number.')
+  }
+
+  const optOut = await checkCandidateOptOut(serviceSupabase, {
+    candidateId: candidate.id,
+    phoneE164: candidate.phone_e164,
+    email: candidate.email,
+  })
+  if (optOut.missingTables || optOut.optedOut || optOut.channelsBlocked.includes('voice')) {
+    return refuse(409, `Do not call this candidate. ${optOut.reason ?? ''}`.trim())
+  }
+
+  const { channelSettings } = await loadCompanyConfig(serviceSupabase)
+  const hours = checkCallingHoursPkt(channelSettings, now)
+  if (!hours.withinHours) return refuse(409, `No calls now. ${hours.warning}`)
+
+  const startOfDay = new Date(now)
+  startOfDay.setUTCHours(0, 0, 0, 0) // 5 AM in Pakistan, before any calling hours
+  const [today, week] = await Promise.all([
+    serviceSupabase
+      .from('phone_calls')
+      .select('id', { count: 'exact', head: true })
+      .eq('company_id', ASSORTED_COMPANY_ID)
+      .gte('created_at', startOfDay.toISOString()),
+    serviceSupabase
+      .from('phone_calls')
+      .select('id', { count: 'exact', head: true })
+      .eq('candidate_id', candidate.id)
+      .gte('created_at', new Date(now.getTime() - 7 * DAY_MS).toISOString()),
+  ])
+  const countErr = today.error ?? week.error
+  if (countErr) {
+    return isMissingTable(countErr)
+      ? refuse(503, 'AI calls need migration 016 first.')
+      : refuse(500, 'Could not check the call limits.')
+  }
+  if ((today.count ?? 0) >= channelSettings.dailyCallCap) {
+    return refuse(429, `Today's limit of ${channelSettings.dailyCallCap} AI calls is reached.`)
+  }
+  if ((week.count ?? 0) >= MAX_CALLS_PER_WEEK) {
+    return refuse(429, `This candidate was already called ${MAX_CALLS_PER_WEEK} times in 7 days.`)
+  }
+
+  // Saved before dialling, so a call can never exist without a record.
+  const id = randomUUID()
+  const { error: insertErr } = await serviceSupabase.from('phone_calls').insert({
+    id,
+    company_id: ASSORTED_COMPANY_ID,
+    candidate_id: candidate.id,
+    application_id: params.applicationId,
+    role_track: params.roleTrack,
+    status: 'calling',
+    created_by: params.createdBy,
+    created_at: now.toISOString(),
+  })
+  if (insertErr) {
+    return insertErr.code === '23505'
+      ? refuse(409, 'A call to this candidate is already running.')
+      : refuse(500, 'Could not start the call.')
+  }
+
+  try {
+    const providerCallId = await startPhoneCall({
+      phoneCallId: id,
+      to: candidate.phone_e164,
+      assistant: buildCallAssistant({ firstName: candidate.first_name, roleTrack: params.roleTrack }),
+    })
+    const { error } = await serviceSupabase.from('phone_calls').update({ provider_call_id: providerCallId }).eq('id', id)
+    if (error) console.error('[phone-call] Could not save the provider id', { id, error: error.message })
+    return { ok: true, id }
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err)
+    console.error('[phone-call] Starting failed', { id, reason })
+    if (err instanceof CallRefusedError) {
+      await finish(serviceSupabase, id, { status: 'failed', error_text: reason })
+      return refuse(502, `The call could not be made: ${reason}`)
+    }
+    // The phone may be ringing. The row stays open, which also blocks a second
+    // call; Vapi's report or the sweep settles it.
+    return refuse(502, 'We could not confirm that the call started. Please check again in 15 minutes before you call again.')
+  }
+}
+
+async function finish(
+  serviceSupabase: SupabaseClient,
+  id: string,
+  patch: { status: PhoneCallStatus } & Record<string, unknown>
+): Promise<void> {
+  const { error } = await serviceSupabase
+    .from('phone_calls')
+    .update({ ended_at: new Date().toISOString(), saving_since: null, error_text: null, ...patch })
+    .eq('id', id)
+    .in('status', ['calling', 'saving'])
+  if (error) throw new Error(`Could not update the call: ${error.message}`)
+}
+
+async function loadPhoneCall(serviceSupabase: SupabaseClient, id: string): Promise<PhoneCallRow | null> {
+  const { data, error } = await serviceSupabase
+    .from('phone_calls')
+    .select(PHONE_CALL_COLUMNS)
+    .eq('id', id)
+    .maybeSingle()
+  if (error) throw new Error(`Could not load the call: ${error.message}`)
+  return data as PhoneCallRow | null
+}
+
+const NEVER_REACHED = new Set([
+  'customer-did-not-answer',
+  'customer-busy',
+  'voicemail',
+  'silence-timed-out',
+  'twilio-failed-to-connect-call',
+  'twilio-reported-customer-misdialed',
+])
+
+/** Ends without a conversation: the person was not reached, or our setup is wrong. */
+function withoutConversation(report: PhoneCallReport): { status: PhoneCallStatus; error_text: string | null } | null {
+  // A voicemail greeting is transcribed like a person, so check the reason first.
+  if (report.candidateSpoke && report.endedReason !== 'voicemail') return null
+  const setupProblem =
+    !NEVER_REACHED.has(report.endedReason) && /error|not-valid|not-found|invalid|unallocated/.test(report.endedReason)
+  return setupProblem
+    ? { status: 'failed', error_text: `The call could not be made (${report.endedReason}).` }
+    : { status: 'no_answer', error_text: null }
+}
+
+/** Copies the recording into our own storage as a submitted screening. */
+async function saveConversation(
+  serviceSupabase: SupabaseClient,
+  call: PhoneCallRow,
+  report: PhoneCallReport
+): Promise<void> {
+  const recording = await downloadPhoneCallRecording(call.provider_call_id!)
+  const audio = sniffAudio(recording)
+  if (!audio) throw new Error('The recording is not a sound file')
+  if (recording.length > MAX_RECORDING_BYTES) throw new Error('The recording is too large to save')
+
+  // The session takes the call's own id, so a second attempt finds the first.
+  const sessionId = call.id
+  const endedAt = report.endedAt ?? new Date().toISOString()
+  const { error: sessionErr } = await serviceSupabase.from('screening_sessions').upsert(
+    {
+      id: sessionId,
+      candidate_id: call.candidate_id,
+      application_id: call.application_id,
+      role_track: call.role_track,
+      question_set_version: PHONE_QUESTION_SET_VERSION,
+      // No link exists for a phone call: nobody ever sees this token.
+      token_hash: hashSessionToken(randomBytes(32).toString('base64url')),
+      expires_at: endedAt,
+      status: 'started',
+      started_at: call.created_at,
+      invited_by: call.created_by,
+    },
+    { onConflict: 'id', ignoreDuplicates: true }
+  )
+  if (sessionErr) throw new Error(`Could not save the screening: ${sessionErr.message}`)
+
+  const storagePath = buildAttemptStoragePath(sessionId, PHONE_TASK_KEY, audio.ext)
+  const { error: uploadErr } = await serviceSupabase.storage
+    .from(SCREENING_AUDIO_BUCKET)
+    .upload(storagePath, recording, { contentType: audio.mimeType })
+  if (uploadErr) throw new Error(`Could not store the recording: ${uploadErr.message}`)
+
+  // A copy from an attempt that got this far already stays the confirmed one;
+  // the daily clean-up removes the extra file.
+  const { error: answerErr } = await serviceSupabase.from('screening_answers').upsert(
+    {
+      session_id: sessionId,
+      task_key: PHONE_TASK_KEY,
+      storage_path: storagePath,
+      mime_type: audio.mimeType,
+      file_size_bytes: recording.length,
+      duration_seconds: Math.min(report.durationSeconds, CALL_MAX_SECONDS),
+      file_hash: sha256Hex(recording),
+    },
+    { onConflict: 'session_id,task_key', ignoreDuplicates: true }
+  )
+  if (answerErr) throw new Error(`Could not save the recording: ${answerErr.message}`)
+
+  const { error: submitErr } = await serviceSupabase
+    .from('screening_sessions')
+    .update({ status: 'submitted', submitted_at: endedAt })
+    .eq('id', sessionId)
+    .eq('status', 'started')
+  if (submitErr) throw new Error(`Could not finish the screening: ${submitErr.message}`)
+
+  await recordUsageEvent(serviceSupabase, {
+    eventType: 'call_minute',
+    referenceKey: `phone_call:${call.id}`,
+    quantity: Math.max(1, Math.ceil(report.durationSeconds / 60)),
+    provider: 'vapi',
+    referenceType: 'phone_call',
+    referenceId: call.id,
+    createdBy: call.created_by,
+  })
+}
+
+/** Takes the right to save this call. Only one request at a time gets it. */
+async function claimForSaving(serviceSupabase: SupabaseClient, call: PhoneCallRow): Promise<boolean> {
+  const now = Date.now()
+  let query = serviceSupabase
+    .from('phone_calls')
+    .update({ status: 'saving', saving_since: new Date(now).toISOString() })
+    .eq('id', call.id)
+    .eq('status', call.status)
+  if (call.status === 'saving') query = query.lt('saving_since', new Date(now - SAVE_STALE_MS).toISOString())
+  const { data, error } = await query.select('id')
+  if (error) throw new Error(`Could not update the call: ${error.message}`)
+  return Boolean(data && data.length > 0)
+}
+
+/**
+ * Brings one call up to date with Vapi. Returns true when this run saved the
+ * recording, so the caller knows that scoring is next.
+ */
+export async function syncPhoneCall(
+  serviceSupabase: SupabaseClient,
+  id: string,
+  opts: { providerCallId?: string } = {}
+): Promise<boolean> {
+  const call = await loadPhoneCall(serviceSupabase, id)
+  if (!call || (call.status !== 'calling' && call.status !== 'saving')) return false
+  const ageMs = Date.now() - Date.parse(call.created_at)
+
+  if (!call.provider_call_id) {
+    if (!opts.providerCallId) {
+      if (ageMs > UNCONFIRMED_MS) await finish(serviceSupabase, id, { status: 'failed', error_text: 'The call never started.' })
+      return false
+    }
+    const { error } = await serviceSupabase
+      .from('phone_calls')
+      .update({ provider_call_id: opts.providerCallId })
+      .eq('id', id)
+      .is('provider_call_id', null)
+    if (error) throw new Error(`Could not update the call: ${error.message}`)
+    call.provider_call_id = opts.providerCallId
+  }
+
+  let claimed = false
+  try {
+    const report = await fetchPhoneCall(call.provider_call_id)
+    if (!report.ended) {
+      if (ageMs > GIVE_UP_MS) await finish(serviceSupabase, id, { status: 'failed', error_text: 'The call never ended.' })
+      return false
+    }
+    claimed = await claimForSaving(serviceSupabase, call)
+    if (!claimed) return false
+
+    const facts = {
+      ended_reason: report.endedReason,
+      duration_seconds: report.durationSeconds,
+      provider_cost_usd: report.costUsd,
+      ...(report.endedAt ? { ended_at: report.endedAt } : {}),
+    }
+    const noTalk = withoutConversation(report)
+    if (noTalk) {
+      await finish(serviceSupabase, id, { ...facts, ...noTalk })
+    } else {
+      await saveConversation(serviceSupabase, call, report)
+      await finish(serviceSupabase, id, { ...facts, status: 'completed', session_id: call.id })
+    }
+
+    await deletePhoneCallAtProvider(call.provider_call_id).catch((err) =>
+      console.error('[phone-call] Could not delete the copy at Vapi', { id, error: String(err) })
+    )
+    return !noTalk
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err)
+    console.error('[phone-call] Saving failed', { id, reason })
+    if (ageMs > GIVE_UP_MS) {
+      await finish(serviceSupabase, id, { status: 'failed', error_text: reason.slice(0, 300) })
+    } else if (claimed) {
+      // Hand it back, so "Check result" or the sweep can try again.
+      await serviceSupabase
+        .from('phone_calls')
+        .update({ status: 'calling', saving_since: null, error_text: reason.slice(0, 300) })
+        .eq('id', id)
+        .eq('status', 'saving')
+    }
+    return false
+  }
+}
+
+/** Sync, then score a recording that was just saved. Can take a few minutes. */
+export async function syncAndScorePhoneCall(
+  serviceSupabase: SupabaseClient,
+  id: string,
+  opts: { providerCallId?: string } = {}
+): Promise<PhoneCallRow | null> {
+  const saved = await syncPhoneCall(serviceSupabase, id, opts)
+  if (saved && getVoiceEvaluatorConfig().configured) {
+    await runVoiceSessionEvaluation(serviceSupabase, { sessionId: id, evaluatedBy: null })
+  }
+  return loadPhoneCall(serviceSupabase, id)
+}
+
+/**
+ * Settles calls whose report never came. Saves only; scoring them waits for
+ * "Evaluate pending", because one score can take longer than this job may run.
+ */
+export async function sweepPhoneCalls(
+  serviceSupabase: SupabaseClient,
+  deadlineMs: number
+): Promise<{ checked: number; error: string | null }> {
+  const { data, error } = await serviceSupabase
+    .from('phone_calls')
+    .select('id')
+    .in('status', ['calling', 'saving'])
+    .lt('created_at', new Date(Date.now() - UNCONFIRMED_MS).toISOString())
+    .order('created_at')
+    .limit(20)
+  if (error) return { checked: 0, error: isMissingTable(error) ? null : error.message }
+
+  let checked = 0
+  for (const row of data ?? []) {
+    if (Date.now() > deadlineMs) break
+    await syncPhoneCall(serviceSupabase, row.id).catch((err) =>
+      console.error('[phone-call] Sweep failed', { id: row.id, error: String(err) })
+    )
+    checked++
+  }
+  return { checked, error: null }
+}

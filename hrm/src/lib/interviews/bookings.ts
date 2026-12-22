@@ -13,6 +13,7 @@ import {
   type SendCandidateOutreachResult,
 } from '@/lib/outreach/dispatcher'
 import { hashSessionToken } from '@/lib/screening/audioSniff'
+import { isMissingTable } from '@/lib/supabase/missingTable'
 import {
   BOOKING_NOTICE_MS,
   describePlace,
@@ -46,23 +47,6 @@ export interface InterviewBooking {
 
 const BOOKING_COLUMNS =
   'id, candidate_id, application_id, status, expires_at, invited_by, slot:interview_slots(id, starts_at, ends_at, mode, location, capacity)'
-
-export function isMissingTable(error: { code?: string } | null | undefined): boolean {
-  return error?.code === '42P01' || error?.code === 'PGRST205'
-}
-
-export async function addCandidateNote(
-  supabase: SupabaseClient,
-  params: { candidateId: string; authorId?: string | null; content: string }
-) {
-  const { error } = await supabase.from('notes').insert({
-    candidate_id: params.candidateId,
-    author_id: params.authorId ?? null,
-    content: params.content,
-    note_type: 'general',
-  })
-  if (error) console.error('[candidate-note] Could not add the note', { error: error.message })
-}
 
 /** Times that can still be booked, with full ones left out. */
 export async function listOpenSlots(
@@ -132,6 +116,14 @@ export function interviewMessageText(
   }
 }
 
+/** Placeholders in docs/WHATSAPP_TEMPLATES.md. 1 is the name and 2 the link. */
+function whatsappVars(message: InterviewMessage, when?: string, place?: string): Record<string, string> {
+  if (!when) return {}
+  // No link in this one, and WhatsApp does not allow a gap in the numbers.
+  if (message === 'interview_cancelled') return { '2': when }
+  return { '3': when, ...(place ? { '4': place } : {}) }
+}
+
 export async function sendInterviewMessage(
   serviceSupabase: SupabaseClient,
   message: InterviewMessage,
@@ -157,7 +149,7 @@ export async function sendInterviewMessage(
     candidateId: params.candidateId,
     applicationId: params.applicationId,
     templateKey: message,
-    templateVars: { ...(when ? { '3': when } : {}), ...(place ? { '4': place } : {}) },
+    templateVars: whatsappVars(message, when, place),
     subject: text.subject,
     bodyText: text.body,
     actionUrl: params.link ?? null,

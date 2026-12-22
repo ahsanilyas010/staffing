@@ -10,7 +10,9 @@ import { createClient } from '@/lib/supabase/client'
 import { moveCandidateStage } from '@/lib/stages'
 import DoNotContactPanel from '@/components/DoNotContactPanel'
 import InterviewInviteButton from '@/components/InterviewInviteButton'
+import PhoneCallPanel from '@/components/PhoneCallPanel'
 import VoiceInviteButton from '@/components/VoiceInviteButton'
+import type { PhoneCallRow } from '@/lib/calls/phoneCalls'
 import type { OptOutCheckResult } from '@/lib/outreach/optOut'
 import { cn, formatDate, formatRelative, scoreColor, initials } from '@/lib/utils'
 import type { Candidate, PipelineStage, Note, Interview } from '@/lib/supabase/types'
@@ -28,13 +30,16 @@ interface Props {
   interviews: Interview[]
   cvUrl: string | null
   applications: ApplicationOption[]
+  phoneCalls: PhoneCallRow[]
+  callsNotReady: string | null
   optOut: OptOutCheckResult
   canWrite: boolean
   isAdmin: boolean
 }
 
 export default function CandidateProfile({
-  candidate: init, stages, notes: initNotes, cvUrl, applications, optOut, canWrite, isAdmin,
+  candidate: init, stages, notes: initNotes, cvUrl, applications, phoneCalls, callsNotReady,
+  optOut, canWrite, isAdmin,
 }: Props) {
   const router  = useRouter()
   const [candidate, setCandidate] = useState(init)
@@ -226,6 +231,16 @@ export default function CandidateProfile({
           </div>
           <InterviewInviteButton candidateId={candidate.id} applicationId={applications[0]?.id ?? null} />
         </div>
+      )}
+
+      {canWrite && !optOut.optedOut && (
+        <PhoneCallPanel
+          candidateId={candidate.id}
+          applicationId={applications[0]?.id ?? null}
+          phone={candidate.phone}
+          calls={phoneCalls}
+          notReady={callsNotReady}
+        />
       )}
 
       {/* Notes */}

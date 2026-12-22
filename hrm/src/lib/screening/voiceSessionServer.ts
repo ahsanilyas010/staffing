@@ -6,6 +6,7 @@
 //   • POST /api/screening/voice/evaluate (HR "Evaluate pending" and manual re-run)
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { applyCallOutcome } from '@/lib/calls/callOutcome'
 import { ASSORTED_COMPANY_ID } from '@/lib/company/defaultCompany'
 import { recordUsageEvent } from '@/lib/metering/usageLedger'
 import {
@@ -25,8 +26,9 @@ import {
   type IntegrityFlag,
   type PeerTranscriptSample,
 } from '@/lib/screening/voiceMetrics'
-import type { VoiceTaskKey } from '@/lib/screening/voiceQuestions'
+import { PHONE_QUESTION_SET_VERSION, type VoiceTaskKey } from '@/lib/screening/voiceQuestions'
 import {
+  PHONE_PROMPT_VERSION,
   VOICE_CRITERIA_VERSION,
   VOICE_PROMPT_VERSION,
   VOICE_SCHEMA_VERSION,
@@ -99,6 +101,8 @@ export async function runVoiceSessionEvaluation(
   const session = sessionData as SessionEvalTarget
 
   if (session.status === 'withdrawn') return withdrawnResult(session.id)
+  const isPhone = session.question_set_version === PHONE_QUESTION_SET_VERSION
+  const promptVersion = isPhone ? PHONE_PROMPT_VERSION : VOICE_PROMPT_VERSION
 
   const { data: answerRows, error: answersErr } = await serviceSupabase
     .from('screening_answers')
@@ -131,7 +135,7 @@ export async function runVoiceSessionEvaluation(
         session_id: session.id,
         candidate_id: session.candidate_id,
         criteria_version: VOICE_CRITERIA_VERSION,
-        prompt_version: VOICE_PROMPT_VERSION,
+        prompt_version: promptVersion,
         schema_version: VOICE_SCHEMA_VERSION,
         model_id: modelId,
         outcome: 'unscorable',
@@ -158,7 +162,7 @@ export async function runVoiceSessionEvaluation(
         session_id: session.id,
         candidate_id: session.candidate_id,
         criteria_version: VOICE_CRITERIA_VERSION,
-        prompt_version: VOICE_PROMPT_VERSION,
+        prompt_version: promptVersion,
         schema_version: VOICE_SCHEMA_VERSION,
         model_id: modelId,
         outcome: 'failed',
@@ -212,7 +216,7 @@ export async function runVoiceSessionEvaluation(
         session_id: session.id,
         candidate_id: session.candidate_id,
         criteria_version: VOICE_CRITERIA_VERSION,
-        prompt_version: VOICE_PROMPT_VERSION,
+        prompt_version: promptVersion,
         schema_version: VOICE_SCHEMA_VERSION,
         model_id: config.modelId,
         outcome: 'failed',
@@ -265,6 +269,21 @@ export async function runVoiceSessionEvaluation(
       answers: audioInputs,
     })
 
+    // First scoring only. By a re-run HR has heard the call, and may have undone
+    // a Do Not Contact on purpose.
+    if (evalResult.callOutcome && session.status === 'submitted') {
+      const { keep, error } = await applyCallOutcome(serviceSupabase, session, evalResult.callOutcome)
+      if (!keep) {
+        return {
+          sessionId: session.id,
+          evaluationId: null,
+          outcome: 'failed',
+          errorText: error ?? 'The candidate did not agree to the call, so the recording was deleted.',
+        }
+      }
+      if (error) throw new Error(error)
+    }
+
     const measuredMetrics = computeSessionMeasuredMetrics(
       answers.map((a) => ({
         taskKey: a.task_key,
@@ -275,6 +294,12 @@ export async function runVoiceSessionEvaluation(
       })),
       evalResult.transcripts
     )
+    if (isPhone) {
+      // The recording also holds the assistant's voice, so words per minute of
+      // the whole call would make every candidate look slow.
+      measuredMetrics.avg_words_per_minute = null
+      for (const answer of measuredMetrics.per_answer) answer.words_per_minute = null
+    }
 
     const systemFlags = computeSystemIntegrityFlags({
       metrics: measuredMetrics,
@@ -288,6 +313,17 @@ export async function runVoiceSessionEvaluation(
       source: 'model' as const,
     }))
 
+    if (evalResult.callOutcome && evalResult.callOutcome.consent !== 'yes') {
+      modelFlags.unshift({
+        flag_type: 'recording_consent_unclear',
+        severity: 'warning',
+        task_key: null,
+        detail:
+          'It is not clear that the candidate agreed to the recorded call. Listen to the start. If they did not agree, withdraw this screening.',
+        source: 'model',
+      })
+    }
+
     const mergedFlags: IntegrityFlag[] = [...modelFlags, ...systemFlags]
 
     const { data: inserted, error: insertErr } = await serviceSupabase
@@ -296,7 +332,7 @@ export async function runVoiceSessionEvaluation(
         session_id: session.id,
         candidate_id: session.candidate_id,
         criteria_version: VOICE_CRITERIA_VERSION,
-        prompt_version: VOICE_PROMPT_VERSION,
+        prompt_version: promptVersion,
         schema_version: VOICE_SCHEMA_VERSION,
         model_id: evalResult.modelId,
         outcome: 'scored',
@@ -378,7 +414,7 @@ export async function runVoiceSessionEvaluation(
         session_id: session.id,
         candidate_id: session.candidate_id,
         criteria_version: VOICE_CRITERIA_VERSION,
-        prompt_version: VOICE_PROMPT_VERSION,
+        prompt_version: promptVersion,
         schema_version: VOICE_SCHEMA_VERSION,
         model_id: config.modelId,
         outcome: 'failed',

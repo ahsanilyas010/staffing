@@ -1,90 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
-import { runScreeningDispatch } from '@/lib/jobs/screeningDispatch'
-import { runScreeningScore } from '@/lib/jobs/screeningScore'
-import { runNoShowSweep } from '@/lib/jobs/noShowSweep'
 import { runRetention } from '@/lib/jobs/retention'
 import { runProbationReminders } from '@/lib/jobs/probationReminders'
 import { refreshCandidateEmbedding } from '@/lib/jobs/refreshEmbedding'
 import { runGenerateTimesheets } from '@/lib/jobs/generateTimesheets'
-import { createCall } from '@/lib/providers/voice'
-import { logActivity } from '@/lib/activity'
 import { safeEqual } from '@/lib/security'
-import { normalizePhone } from '@/lib/phone'
 
 export const maxDuration = 60
 
 async function processQueueJob(supabase: ReturnType<typeof createServiceClient>, job: any) {
   switch (job.job_type) {
-    case 'screening.trigger_call': {
-      const { data: application } = await supabase
-        .from('applications')
-        .select('id, candidate_id, call_attempts, candidates(phone), jobs(title, screening_questions)')
-        .eq('id', job.payload.application_id)
-        .single()
-
-      if (!application) throw new Error('Application not found')
-      const candidate = (application as any).candidates
-      const jobRow = (application as any).jobs
-
-      const questions = (jobRow?.screening_questions ?? [])
-        .map((q: { q: string }, i: number) => `${i + 1}. ${q.q}`)
-        .join('\n')
-
-      const callTo = normalizePhone(candidate?.phone)
-      if (!callTo) throw new Error('Candidate has no usable phone number')
-
-      const call = await createCall({
-        phoneNumber: callTo,
-        assistantId: process.env.VAPI_ASSISTANT_ID!,
-        assistantOverrides: {
-          model: {
-            messages: [
-              {
-                role: 'system',
-                content: `You are the Assorted Group hiring assistant. Never claim to be human. Offer Urdu or English and continue in the candidate's choice. Confirm identity, ask availability, notice period, salary expectation in PKR. Ask:\n${questions}\nCheck knockouts. Never promise a job. Under 8 minutes.`,
-              },
-            ],
-          },
-        },
-        metadata: { application_id: application.id, candidate_id: application.candidate_id },
-      })
-
-      await supabase.from('interviews').insert({
-        application_id: application.id,
-        candidate_id: application.candidate_id,
-        type: 'ai_voice',
-        vapi_call_id: call.id,
-        status: 'in_progress',
-        attempt_no: (application.call_attempts ?? 0) + 1,
-      })
-
-      await supabase
-        .from('applications')
-        .update({ call_attempts: (application.call_attempts ?? 0) + 1, next_call_at: null })
-        .eq('id', application.id)
-
-      await logActivity(supabase, {
-        entityType: 'application',
-        entityId: application.id,
-        action: 'screening_call_dispatched',
-        reason: `Vapi call ${call.id} started`,
-      })
-      break
-    }
-
-    case 'screening.score': {
-      await runScreeningScore(supabase, job.payload)
-      break
-    }
-
     case 'candidate.refresh_embedding': {
       await refreshCandidateEmbedding(supabase, job.payload.candidate_id)
       break
     }
 
-    // Legacy `message.dispatch` / `outbound_messages` removed in Step 5 so
-    // there is strictly one messaging pipeline (`src/lib/outreach/dispatcher.ts`).
+    // Messages go through src/lib/outreach/dispatcher.ts and phone calls through
+    // src/lib/calls/phoneCalls.ts. Neither uses this queue.
     default:
       throw new Error(`Unknown job_type: ${job.job_type}`)
   }
@@ -100,8 +32,6 @@ export async function POST(request: NextRequest) {
   }
 
   const supabase = createServiceClient()
-
-  const dispatchResult = await runScreeningDispatch(supabase)
 
   const { data: pendingJobs } = await supabase
     .from('jobs_queue')
@@ -140,8 +70,6 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  const noShowResult = await runNoShowSweep(supabase)
-
   // Retention only needs to run once a day — cheap enough to run every invocation too,
   // but gate it to the first run of the UTC day to avoid redundant work on frequent schedules.
   const currentHourUtc = new Date().getUTCHours()
@@ -152,10 +80,8 @@ export async function POST(request: NextRequest) {
   const timesheetResult = currentDayUtc === 1 && currentHourUtc === 4 ? await runGenerateTimesheets(supabase) : null
 
   return NextResponse.json({
-    dispatchResult,
     processed,
     failed,
-    noShowResult,
     retentionResult,
     probationResult,
     timesheetResult,

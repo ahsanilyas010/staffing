@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { appUrl } from '@/lib/appUrl'
+import { addCandidateNote } from '@/lib/candidateNotes'
 import {
-  addCandidateNote,
   bookSlot,
   cancelBooking,
   listOpenSlots,

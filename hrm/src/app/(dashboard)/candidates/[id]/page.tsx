@@ -2,7 +2,10 @@ import { notFound } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import CandidateProfile from '@/components/CandidateProfile'
 import { hasHrLevel } from '@/lib/auth/guards'
+import { PHONE_CALL_COLUMNS, type PhoneCallRow } from '@/lib/calls/phoneCalls'
 import { checkCandidateOptOut } from '@/lib/outreach/optOut'
+import { missingPhoneCallSettings } from '@/lib/providers/voice'
+import { isMissingTable } from '@/lib/supabase/missingTable'
 
 export const revalidate = 0
 
@@ -19,6 +22,7 @@ export default async function CandidatePage({ params }: { params: { id: string }
     { data: notes },
     { data: interviews },
     { data: applications },
+    { data: phoneCalls, error: phoneCallsErr },
   ] = await Promise.all([
     supabase.from('hr_users').select('role').eq('id', user?.id ?? '').maybeSingle(),
     supabase
@@ -46,6 +50,12 @@ export default async function CandidatePage({ params }: { params: { id: string }
       .eq('candidate_id', params.id)
       .eq('status', 'active')
       .order('applied_at', { ascending: false }),
+    supabase
+      .from('phone_calls')
+      .select(PHONE_CALL_COLUMNS)
+      .eq('candidate_id', params.id)
+      .order('created_at', { ascending: false })
+      .limit(10),
   ])
 
   if (!candidate) notFound()
@@ -55,6 +65,13 @@ export default async function CandidatePage({ params }: { params: { id: string }
     phoneE164: candidate.phone_e164,
     email: candidate.email,
   })
+
+  const missingSettings = missingPhoneCallSettings()
+  const callsNotReady = isMissingTable(phoneCallsErr)
+    ? 'AI calls are not switched on yet: database migration 016 has to be applied first.'
+    : missingSettings.length > 0
+      ? `AI calls are not switched on yet. Missing in Vercel: ${missingSettings.join(', ')}.`
+      : null
 
   // Fetch signed CV URL if candidate has a CV
   let cvUrl: string | null = null
@@ -73,6 +90,8 @@ export default async function CandidatePage({ params }: { params: { id: string }
       interviews={interviews ?? []}
       cvUrl={cvUrl}
       applications={(applications ?? []) as any}
+      phoneCalls={(phoneCalls ?? []) as PhoneCallRow[]}
+      callsNotReady={callsNotReady}
       optOut={optOut}
       canWrite={hasHrLevel(hrUser?.role, 'write')}
       isAdmin={hasHrLevel(hrUser?.role, 'admin')}

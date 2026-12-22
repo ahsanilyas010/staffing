@@ -26,7 +26,7 @@ import {
   formatSecondsToMmss,
   parseTimestampToSeconds,
 } from '@/lib/screening/voiceMetrics'
-import type { VoiceTaskKey } from '@/lib/screening/voiceQuestions'
+import { PHONE_QUESTION_SET_VERSION, type VoiceTaskKey } from '@/lib/screening/voiceQuestions'
 import {
   computeVoiceRank,
   VOICE_CRITERIA,
@@ -87,6 +87,10 @@ const CONF_BADGE: Record<string, string> = {
   high: 'bg-emerald-50 text-emerald-700',
   medium: 'bg-amber-50 text-amber-700',
   low: 'bg-red-50 text-red-700',
+}
+
+function isPhoneCall(item: VoiceBoardItem): boolean {
+  return item.session.question_set_version === PHONE_QUESTION_SET_VERSION
 }
 
 export default function VoiceScreeningBoard({
@@ -568,7 +572,7 @@ export default function VoiceScreeningBoard({
                           <div className="flex items-center gap-1.5 text-xs text-slate-400">
                             <span>{item.session.role_track === 'bpo_sales' ? 'Sales' : 'Support'}</span>
                             <span>·</span>
-                            <span>{item.answers.length}/7 clips</span>
+                            <span>{isPhoneCall(item) ? 'Phone call' : `${item.answers.length}/7 clips`}</span>
                             {flagCount > 0 && (
                               <span className="inline-flex items-center gap-0.5 text-amber-600 font-medium">
                                 <Flag className="h-3 w-3" /> {flagCount}
@@ -657,7 +661,9 @@ export default function VoiceScreeningBoard({
                       </Link>
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Set: {selectedItem.session.question_set_version} · Invited{' '}
+                      {isPhoneCall(selectedItem)
+                        ? 'AI phone call ·'
+                        : `Set: ${selectedItem.session.question_set_version} · Invited`}{' '}
                       {formatRelative(selectedItem.session.created_at)}
                       {selectedItem.evaluationRunCount > 1
                         ? ` · ${selectedItem.evaluationRunCount} eval runs stored`
@@ -756,7 +762,8 @@ export default function VoiceScreeningBoard({
                 <div className="flex items-center justify-between">
                   <h3 className="font-semibold text-slate-900 flex items-center gap-2 text-sm">
                     <Volume2 className="h-4 w-4 text-brand-600" />
-                    Audio Recordings ({selectedItem.answers.length} / 7)
+                    Audio Recordings
+                    {!isPhoneCall(selectedItem) && ` (${selectedItem.answers.length} / 7)`}
                   </h3>
                   {activeAudio && (
                     <span className="badge bg-brand-50 text-brand-700">
