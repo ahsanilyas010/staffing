@@ -20,6 +20,8 @@ export interface FakeSupabaseOptions {
   /** Return an error to make that table operation fail. */
   failOn?: (table: string, op: Operation) => DbError | null
   failRemove?: boolean
+  /** Database functions by name; each may change the tables. */
+  rpc?: Record<string, (args: Row) => unknown>
 }
 
 function compare(a: unknown, b: unknown): number {
@@ -175,6 +177,9 @@ class FakeQuery implements PromiseLike<{ data: unknown; error: DbError | null; c
       result = result.slice(this.from, this.from + this.size)
     }
 
+    // Copies, like a real answer: a later write must not change what was read.
+    result = result.map((r) => structuredClone(r))
+
     if (this.one === 'single' && result.length !== 1) {
       return { data: null, error: { code: 'PGRST116', message: 'Expected one row' }, count: null }
     }
@@ -197,6 +202,12 @@ export function createFakeSupabase(opts: FakeSupabaseOptions = {}) {
   const client = {
     from: (table: string) =>
       new FakeQuery(tables, table, opts.failOn, () => `fake-${++seq}`),
+    rpc: async (name: string, args: Row) => {
+      const fn = opts.rpc?.[name]
+      return fn
+        ? { data: fn(args), error: null }
+        : { data: null, error: { code: 'PGRST202', message: `No function ${name}` } }
+    },
     storage: {
       from: () => ({
         list: async (prefix: string, { limit = 100, offset = 0 } = {}) => {

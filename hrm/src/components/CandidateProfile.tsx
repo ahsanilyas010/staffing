@@ -3,12 +3,13 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   FileText, Phone, Mail, MapPin, Star,
-  ChevronLeft, Plus, ExternalLink, CalendarClock, Check
+  ChevronLeft, Plus, ExternalLink
 } from 'lucide-react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { moveCandidateStage } from '@/lib/stages'
 import DoNotContactPanel from '@/components/DoNotContactPanel'
+import InterviewInviteButton from '@/components/InterviewInviteButton'
 import VoiceInviteButton from '@/components/VoiceInviteButton'
 import type { OptOutCheckResult } from '@/lib/outreach/optOut'
 import { cn, formatDate, formatRelative, scoreColor, initials } from '@/lib/utils'
@@ -43,25 +44,6 @@ export default function CandidateProfile({
   const [noteText, setNoteText]   = useState('')
   const [addingNote, setAddingNote] = useState(false)
   const [movingStage, setMovingStage] = useState(false)
-  const [sendingInviteFor, setSendingInviteFor] = useState<string | null>(null)
-  const [invitesSent, setInvitesSent] = useState<Set<string>>(new Set())
-  const [inviteError, setInviteError] = useState<string | null>(null)
-
-  async function sendScheduleEmail(applicationId: string) {
-    setSendingInviteFor(applicationId)
-    setInviteError(null)
-    try {
-      const res = await fetch(`/api/applications/${applicationId}/send-schedule-email`, { method: 'POST' })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error ?? 'Failed to send')
-      setInvitesSent(prev => new Set(prev).add(applicationId))
-    } catch (err) {
-      setInviteError((err as Error).message)
-    } finally {
-      setSendingInviteFor(null)
-    }
-  }
-
   async function changeStage(stageId: string) {
     setMovingStage(true)
     const result = await moveCandidateStage(createClient(), candidate.id, stageId)
@@ -232,50 +214,17 @@ export default function CandidateProfile({
         )}
       </div>
 
-      {/* Interview scheduling */}
-      {applications.length > 0 && (
+      {/* Interview */}
+      {canWrite && !optOut.optedOut && (
         <div className="card p-5 space-y-3">
-          <h2 className="font-semibold text-slate-900">Interview Scheduling</h2>
-          {inviteError && <p className="text-sm text-red-600">{inviteError}</p>}
-          <div className="space-y-2">
-            {applications.map(app => {
-              const sent = invitesSent.has(app.id)
-              const sending = sendingInviteFor === app.id
-              return (
-                <div key={app.id} className="flex items-center justify-between bg-slate-50 rounded-lg px-4 py-3">
-                  <div>
-                    <p className="text-sm font-medium text-slate-900">{app.jobs?.title ?? 'Role not specified'}</p>
-                    <p className="text-xs text-slate-400">Candidate picks their own slot via email link</p>
-                  </div>
-                  <button
-                    onClick={() => sendScheduleEmail(app.id)}
-                    disabled={sending || sent || !candidate.email || optOut.channelsBlocked.some(c => c === 'all' || c === 'email')}
-                    className={cn(
-                      'btn-primary text-xs',
-                      sent && 'bg-emerald-600 hover:bg-emerald-600'
-                    )}
-                    title={
-                      !candidate.email
-                        ? 'Candidate has no email on file'
-                        : optOut.optedOut ? 'This candidate is marked Do Not Contact' : undefined
-                    }
-                  >
-                    {sent ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" /> Invite sent
-                      </>
-                    ) : sending ? (
-                      'Sending…'
-                    ) : (
-                      <>
-                        <CalendarClock className="h-3.5 w-3.5" /> Send interview invite
-                      </>
-                    )}
-                  </button>
-                </div>
-              )
-            })}
+          <div>
+            <h2 className="font-semibold text-slate-900">Interview</h2>
+            <p className="text-sm text-slate-500">
+              The candidate gets a private link and chooses from the times on the{' '}
+              <Link href="/interviews" className="text-brand-600 hover:underline">Interviews page</Link>.
+            </p>
           </div>
+          <InterviewInviteButton candidateId={candidate.id} applicationId={applications[0]?.id ?? null} />
         </div>
       )}
 

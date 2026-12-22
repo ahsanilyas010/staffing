@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
   LayoutDashboard, Users, BarChart3, LogOut,
-  ClipboardCheck, Building2, HandCoins, Sparkles, AudioLines, Send
+  ClipboardCheck, Building2, HandCoins, Sparkles, AudioLines, CalendarDays, Send
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { cn, initials } from '@/lib/utils'
@@ -11,13 +11,14 @@ import type { HrUser } from '@/lib/supabase/types'
 
 // Only show pages backed by live / approved modules.
 // Hidden until their migrations go live (pages remain in the codebase):
-//   /jobs, /interviews (009), /slots (phase3), /offers, /onboarding (phase4),
+//   /jobs (009), /offers, /onboarding (phase4),
 //   /bench, /timesheets (phase5 drafts).
 const nav = [
   { href: '/pipeline',        label: 'Pipeline',            icon: LayoutDashboard },
   { href: '/candidates',      label: 'Candidates',          icon: Users },
   { href: '/screening/cvs',   label: 'CV Ranking',          icon: Sparkles },
   { href: '/screening/voice', label: 'Voice Screening',     icon: AudioLines },
+  { href: '/interviews',      label: 'Interviews',          icon: CalendarDays },
   { href: '/outreach',        label: 'Outreach & Billing',  icon: Send },
   { href: '/requirements',    label: 'Client Requirements', icon: Building2 },
   { href: '/clients',       label: 'Clients',             icon: Building2 },

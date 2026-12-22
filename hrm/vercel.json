@@ -7,8 +7,8 @@
   "cleanUrls": true,
   "crons": [
     {
-      "path": "/api/jobs/run",
-      "schedule": "0 9 * * *"
+      "path": "/api/cron/reminders",
+      "schedule": "0 5 * * *"
     },
     {
       "path": "/api/cron/voice-retention",
