@@ -464,15 +464,6 @@ export default function VoiceScreeningFlow({ token }: { token: string }) {
   function playCustomerClipOnce(task: CandidateFacingTask) {
     if (!task.audioClip || clipPlayedOnce) return
 
-    if (!task.audioClip.signedUrl) {
-      setTaskError(
-        lang === 'ur'
-          ? 'کسٹمر کی آڈیو کلپ ابھی دستیاب نہیں ہے۔ براہ کرم آگے بڑھنے سے پہلے HR سے رابطہ کریں۔'
-          : 'The recorded customer audio clip is not uploaded yet. Please notify HR before continuing.'
-      )
-      return
-    }
-
     setClipPlayedOnce(true)
     setTaskPhase('playing_clip')
     setTaskError(null)
@@ -481,7 +472,7 @@ export default function VoiceScreeningFlow({ token }: { token: string }) {
       startPrepCountdown(task, task.thinkingSeconds || 5)
     }
 
-    const audio = new Audio(task.audioClip.signedUrl)
+    const audio = new Audio(task.audioClip.src)
     clipAudioRef.current = audio
     audio.onended = afterClipEnds
     audio.onerror = () => {

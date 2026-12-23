@@ -13,6 +13,7 @@ export type { BpoRoleId, FitBucket }
 
 export const VOICE_CRITERIA_VERSION = 'bpo-voice-criteria-v1'
 export const VOICE_PROMPT_VERSION = 'bpo-voice-prompt-v1'
+export const PHONE_PROMPT_VERSION = 'bpo-phone-prompt-v1'
 export const VOICE_SCHEMA_VERSION = 1
 
 export type ConfidenceLevel = 'low' | 'medium' | 'high'

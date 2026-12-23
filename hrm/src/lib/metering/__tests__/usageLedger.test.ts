@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createFakeSupabase } from '@/lib/__tests__/fakeSupabase'
 import {
+  ASSORTED_COMPANY_ID,
   checkCallingHoursPkt,
   CompanyChannelSettingsSchema,
   CompanyPricingSettingsSchema,
@@ -7,6 +9,7 @@ import {
 } from '@/lib/company/defaultCompany'
 import { isStopKeyword } from '@/lib/outreach/optOut'
 import {
+  loadUsageEvents,
   recordUsageEvent,
   summarizeUsageEvents,
   usageSummaryToCsv,
@@ -149,5 +152,30 @@ describe('usageLedger & company settings', () => {
     expect(isStopKeyword(' stop ')).toBe(true)
     expect(isStopKeyword('UNSUBSCRIBE')).toBe(true)
     expect(isStopKeyword('Hello')).toBe(false)
+  })
+})
+
+describe('loadUsageEvents', () => {
+  it('returns every row of a month with more than 1,000 events', async () => {
+    const event = (i: number, created_at: string) => ({
+      id: `u${String(i).padStart(5, '0')}`,
+      company_id: ASSORTED_COMPANY_ID,
+      created_at,
+    })
+    const db = createFakeSupabase({
+      tables: {
+        usage_events: [
+          ...Array.from({ length: 2300 }, (_, i) => event(i, '2026-12-10T00:00:00.000Z')),
+          event(9001, '2026-11-30T23:59:59.000Z'),
+          event(9002, '2027-01-01T00:00:00.000Z'),
+        ],
+      },
+    })
+    const { data } = await loadUsageEvents(db.client, {
+      companyId: ASSORTED_COMPANY_ID,
+      startIso: '2026-12-01T00:00:00.000Z',
+      endIso: '2027-01-01T00:00:00.000Z',
+    })
+    expect(new Set(data?.map((r) => r.id)).size).toBe(2300)
   })
 })

@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireHrAccess } from '@/lib/auth/guards'
 import { ASSORTED_COMPANY_ID } from '@/lib/company/defaultCompany'
 import {
+  loadUsageEvents,
   summarizeUsageEvents,
   usageSummaryToCsv,
-  type UsageEventRow,
 } from '@/lib/metering/usageLedger'
 
 const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/
@@ -29,19 +29,14 @@ export async function GET(request: NextRequest) {
   const { month, startIso, endIso } = monthRangeUtc(request.nextUrl.searchParams.get('month'))
   const format = request.nextUrl.searchParams.get('format') ?? 'json'
 
-  const { data, error } = await auth.supabase
-    .from('usage_events')
-    .select(
-      'id, company_id, event_type, reference_key, quantity, unit_cost_usd, total_cost_usd, price_currency, unit_price, total_price, fx_rate_usd_to_price, provider, model_or_channel, reference_type, reference_id, created_at'
-    )
-    .eq('company_id', ASSORTED_COMPANY_ID)
-    .gte('created_at', startIso)
-    .lt('created_at', endIso)
-    .order('created_at', { ascending: false })
-    .limit(5000)
+  const { data: rows, error } = await loadUsageEvents(auth.supabase, {
+    companyId: ASSORTED_COMPANY_ID,
+    startIso,
+    endIso,
+  })
 
-  if (error) {
-    const missingTable = error.code === '42P01' || error.code === 'PGRST205'
+  if (!rows) {
+    const missingTable = error?.code === '42P01' || error?.code === 'PGRST205'
     return NextResponse.json(
       {
         error: missingTable
@@ -52,7 +47,6 @@ export async function GET(request: NextRequest) {
     )
   }
 
-  const rows = (data ?? []) as UsageEventRow[]
   const summary = summarizeUsageEvents(rows)
 
   if (format === 'csv') {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireHrAccess } from '@/lib/auth/guards'
+import { withdrawVoiceSession } from '@/lib/screening/voiceRetention'
 import { createServiceClient } from '@/lib/supabase/service'
 import { isUuid } from '@/lib/uploads'
 
@@ -47,49 +48,50 @@ export async function PATCH(
     return NextResponse.json({ error: 'Nothing to update' }, { status: 400 })
   }
 
-  let updatedSession: Record<string, unknown> | null = null
-
-  if (hasReviewUpdate) {
-    reviewPatch.hr_reviewed_by = auth.user.id
-    reviewPatch.hr_reviewed_at = new Date().toISOString()
-
-    const { data, error } = await auth.supabase
-      .from('screening_sessions')
-      .update(reviewPatch)
-      .eq('id', params.id)
-      .select('id, status, hr_rating, hr_criterion_scores, hr_notes, hr_reviewed_by, hr_reviewed_at')
-      .single()
-
-    if (error || !data) {
-      return NextResponse.json({ error: 'Could not save HR review' }, { status: 500 })
-    }
-    updatedSession = data
-  }
-
-  // Status transitions (such as withdrawing an unsubmitted invite) go through the
-  // server's service role after HR write verification, keeping status non-writable
-  // to authenticated table UPDATEs.
+  // Withdrawing deletes HR's review as well, so it is never combined with one.
+  // It needs the service role: signed-in users cannot change the status column.
   if (hasWithdraw) {
-    const serviceSupabase = createServiceClient()
-    const { data, error } = await serviceSupabase
-      .from('screening_sessions')
-      .update({ status: 'withdrawn' })
-      .eq('id', params.id)
-      .in('status', ['invited', 'started'])
-      .select('id, status, hr_rating, hr_criterion_scores, hr_notes, hr_reviewed_by, hr_reviewed_at')
-      .maybeSingle()
+    if (hasReviewUpdate) {
+      return NextResponse.json({ error: 'Withdraw a screening on its own' }, { status: 400 })
+    }
+    const result = await withdrawVoiceSession(createServiceClient(), params.id)
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error }, { status: result.status })
+    }
 
-    if (error) {
-      return NextResponse.json({ error: 'Could not withdraw session' }, { status: 500 })
+    const { error: noteErr } = await auth.supabase.from('notes').insert({
+      candidate_id: result.candidateId,
+      author_id: auth.user.id,
+      content:
+        'Voice screening withdrawn at the candidate\'s request. Recordings, transcripts and scores were deleted.',
+      note_type: 'general',
+    })
+    if (noteErr) {
+      console.error('[voice-withdraw] Could not add the note', { error: noteErr.message })
     }
-    if (!data) {
-      return NextResponse.json(
-        { error: 'Only invited or in-progress sessions can be withdrawn' },
-        { status: 409 }
-      )
-    }
-    updatedSession = data
+    return NextResponse.json({ ok: true, filesDeleted: result.filesDeleted })
   }
 
-  return NextResponse.json({ ok: true, session: updatedSession })
+  reviewPatch.hr_reviewed_by = auth.user.id
+  reviewPatch.hr_reviewed_at = new Date().toISOString()
+
+  const { data, error } = await auth.supabase
+    .from('screening_sessions')
+    .update(reviewPatch)
+    .eq('id', params.id)
+    .neq('status', 'withdrawn')
+    .select('id, status, hr_rating, hr_criterion_scores, hr_notes, hr_reviewed_by, hr_reviewed_at')
+    .maybeSingle()
+
+  if (error) {
+    return NextResponse.json({ error: 'Could not save HR review' }, { status: 500 })
+  }
+  if (!data) {
+    return NextResponse.json(
+      { error: 'This screening was withdrawn or no longer exists, so it cannot be reviewed.' },
+      { status: 409 }
+    )
+  }
+
+  return NextResponse.json({ ok: true, session: data })
 }

@@ -1,106 +1,89 @@
+import InterviewsBoard, { type BoardBooking, type BoardSlot } from '@/components/InterviewsBoard'
+import { hasHrLevel } from '@/lib/auth/guards'
+import { isMissingTable } from '@/lib/supabase/missingTable'
+import { PKT_OFFSET_MS } from '@/lib/interviews/slots'
+import { fetchAllRows } from '@/lib/supabase/fetchAll'
 import { createClient } from '@/lib/supabase/server'
-import Link from 'next/link'
-import { formatDate, cn } from '@/lib/utils'
 
 export const revalidate = 0
 
-const statusColor: Record<string, string> = {
-  scheduled: 'bg-indigo-50 text-indigo-600',
-  in_progress: 'bg-amber-50 text-amber-600',
-  completed: 'bg-emerald-50 text-emerald-600',
-  no_show: 'bg-red-50 text-red-600',
-  cancelled: 'bg-slate-100 text-slate-500',
-}
+const DAY_MS = 24 * 60 * 60 * 1000
 
-export default async function InterviewsPage({
-  searchParams,
-}: {
-  searchParams: { type?: string; status?: string }
-}) {
+export default async function InterviewsPage() {
   const supabase = createClient()
-  const { type, status } = searchParams
+  const { data: { user } } = await supabase.auth.getUser()
+  const nowMs = Date.now()
 
-  let query = supabase
-    .from('interviews')
-    .select('*, candidates(first_name, last_name, phone), applications(job_id, jobs(title))')
-    .order('created_at', { ascending: false })
-    .limit(100)
+  const [{ data: hrUser }, slotsRes, bookingsRes] = await Promise.all([
+    supabase.from('hr_users').select('role').eq('id', user?.id ?? '').maybeSingle(),
+    supabase
+      .from('interview_slots')
+      .select('id, starts_at, mode, location, capacity')
+      .gte('starts_at', new Date(nowMs).toISOString())
+      .order('starts_at')
+      .limit(500),
+    fetchAllRows((from, to) =>
+      supabase
+        .from('interview_bookings')
+        .select('id, candidate_id, status, created_at, expires_at, slot_id, candidates(first_name, last_name), slot:interview_slots(starts_at, mode, location)')
+        .neq('status', 'replaced')
+        .order('created_at', { ascending: false })
+        .order('id')
+        .range(from, to)
+    ),
+  ])
 
-  if (type) query = query.eq('type', type)
-  if (status) query = query.eq('status', status)
+  const failed = slotsRes.error ?? bookingsRes.error
+  const bookings: BoardBooking[] = []
+  const taken = new Map<string, number>()
+  for (const row of (bookingsRes.data ?? []) as any[]) {
+    if (row.status === 'booked') taken.set(row.slot_id, (taken.get(row.slot_id) ?? 0) + 1)
+    const isOpen = row.status === 'invited' || row.status === 'booked'
+    if (!isOpen && Date.parse(row.slot?.starts_at ?? row.created_at) < nowMs - 30 * DAY_MS) continue
+    bookings.push({
+      id: row.id,
+      candidateId: row.candidate_id,
+      candidateName: `${row.candidates?.first_name ?? ''} ${row.candidates?.last_name ?? ''}`.trim() || 'Candidate',
+      status: row.status,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at,
+      startsAt: row.slot?.starts_at ?? null,
+      mode: row.slot?.mode ?? null,
+      location: row.slot?.location ?? null,
+    })
+  }
+  bookings.sort((a, b) => (a.startsAt ?? a.createdAt).localeCompare(b.startsAt ?? b.createdAt))
 
-  const { data: interviews } = await query
+  const slots: BoardSlot[] = (slotsRes.data ?? []).map((s: any) => ({
+    id: s.id,
+    startsAt: s.starts_at,
+    mode: s.mode,
+    location: s.location,
+    capacity: s.capacity,
+    taken: taken.get(s.id) ?? 0,
+  }))
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Interviews</h1>
-          <p className="text-slate-500 text-sm mt-0.5">AI voice screens and in-person / video interviews</p>
-        </div>
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">Interviews</h1>
+        <p className="text-slate-500 text-sm mt-0.5">Candidates choose their own time from the times you offer. All times are Pakistan time.</p>
       </div>
-
-      <form className="flex gap-3 flex-wrap">
-        <select name="type" defaultValue={type} className="input max-w-[180px]">
-          <option value="">All types</option>
-          <option value="ai_voice">AI voice screen</option>
-          <option value="in_person">In-person</option>
-          <option value="video">Video</option>
-          <option value="phone">Phone</option>
-        </select>
-        <select name="status" defaultValue={status} className="input max-w-[180px]">
-          <option value="">All statuses</option>
-          <option value="scheduled">Scheduled</option>
-          <option value="in_progress">In progress</option>
-          <option value="completed">Completed</option>
-          <option value="no_show">No show</option>
-        </select>
-        <button type="submit" className="btn-primary">Filter</button>
-      </form>
-
-      <div className="card overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="border-b border-slate-100 bg-slate-50">
-            <tr>
-              <th className="text-left px-4 py-3 font-semibold text-slate-600">Candidate</th>
-              <th className="text-left px-4 py-3 font-semibold text-slate-600">Role</th>
-              <th className="text-left px-4 py-3 font-semibold text-slate-600">Type</th>
-              <th className="text-left px-4 py-3 font-semibold text-slate-600">When</th>
-              <th className="text-left px-4 py-3 font-semibold text-slate-600">Status</th>
-              <th className="text-left px-4 py-3 font-semibold text-slate-600">Score</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {interviews?.map((iv: any) => (
-              <tr key={iv.id} className="hover:bg-slate-50 transition-colors">
-                <td className="px-4 py-3">
-                  <Link href={`/candidates/${iv.candidate_id}`} className="font-medium text-slate-900 hover:text-brand-600">
-                    {iv.candidates?.first_name} {iv.candidates?.last_name}
-                  </Link>
-                </td>
-                <td className="px-4 py-3 text-slate-600">{iv.applications?.jobs?.title ?? '—'}</td>
-                <td className="px-4 py-3 text-slate-600 capitalize">{iv.type.replace('_', ' ')}</td>
-                <td className="px-4 py-3 text-slate-500">
-                  {iv.scheduled_at ? formatDate(iv.scheduled_at) : iv.completed_at ? formatDate(iv.completed_at) : '—'}
-                </td>
-                <td className="px-4 py-3">
-                  <span className={cn('badge', statusColor[iv.status] ?? 'bg-slate-100 text-slate-500')}>
-                    {iv.status.replace('_', ' ')}
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-slate-600">{iv.overall_score ?? '—'}</td>
-              </tr>
-            ))}
-            {(!interviews || interviews.length === 0) && (
-              <tr>
-                <td colSpan={6} className="px-4 py-12 text-center text-slate-400">
-                  No interviews yet
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      {failed ? (
+        <p className="card p-5 text-sm text-slate-700">
+          {isMissingTable(failed)
+            ? 'Interview booking is not switched on yet: database migration 016 has to be applied first.'
+            : 'Could not load the interviews. Please reload the page.'}
+        </p>
+      ) : (
+        <InterviewsBoard
+          bookings={bookings}
+          slots={slots}
+          nowMs={nowMs}
+          today={new Date(nowMs + PKT_OFFSET_MS).toISOString().slice(0, 10)}
+          canWrite={hasHrLevel(hrUser?.role, 'write')}
+        />
+      )}
     </div>
   )
 }

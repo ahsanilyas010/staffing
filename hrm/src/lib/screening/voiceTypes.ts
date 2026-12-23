@@ -31,6 +31,7 @@ export interface ScreeningSessionRow {
   started_at: string | null
   submitted_at: string | null
   evaluated_at: string | null
+  audio_purged_at: string | null
   hr_rating: number | null
   hr_criterion_scores: Partial<VoiceCriterionScores> | null
   hr_notes: string | null

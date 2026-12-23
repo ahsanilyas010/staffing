@@ -31,7 +31,7 @@ export default async function VoiceScreeningPage() {
     supabase
       .from('screening_sessions')
       .select(
-        'id, candidate_id, application_id, role_track, question_set_version, expires_at, status, consented_at, consent_version, invited_by, started_at, submitted_at, evaluated_at, hr_rating, hr_criterion_scores, hr_notes, hr_reviewed_by, hr_reviewed_at, created_at, updated_at, candidates(id, first_name, last_name, email, phone, preferred_role, stage_id, stage:pipeline_stages(id, name, color))'
+        'id, candidate_id, application_id, role_track, question_set_version, expires_at, status, consented_at, consent_version, invited_by, started_at, submitted_at, evaluated_at, audio_purged_at, hr_rating, hr_criterion_scores, hr_notes, hr_reviewed_by, hr_reviewed_at, created_at, updated_at, candidates(id, first_name, last_name, email, phone, preferred_role, stage_id, stage:pipeline_stages(id, name, color))'
       )
       .order('created_at', { ascending: false })
       .limit(200),
@@ -134,7 +134,8 @@ export default async function VoiceScreeningPage() {
           : null,
       },
       answers: answersBySession.get(raw.id) ?? [],
-      latestEvaluation: evList[0] ?? null,
+      // A failed re-run must not hide the score from an earlier run.
+      latestEvaluation: evList.find((e) => e.outcome === 'scored') ?? evList[0] ?? null,
       evaluationRunCount: evList.length,
       cvScoreSideBySide: cvByCandidate.get(cand.id) ?? null,
     })

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { appUrl } from '@/lib/appUrl'
 import { requireHrAccess } from '@/lib/auth/guards'
+import { checkCandidateOptOut } from '@/lib/outreach/optOut'
 import { hashSessionToken } from '@/lib/screening/audioSniff'
 import {
   pickNextQuestionSetVersion,
@@ -31,12 +32,25 @@ export async function POST(request: NextRequest) {
   // Confirm candidate exists
   const { data: candidate, error: candErr } = await auth.supabase
     .from('candidates')
-    .select('id, first_name, last_name, phone, email')
+    .select('id, first_name, last_name, phone, phone_e164, email')
     .eq('id', body.candidateId)
     .maybeSingle()
 
   if (candErr || !candidate) {
     return NextResponse.json({ error: 'Candidate not found' }, { status: 404 })
+  }
+
+  // The invite comes with a message to copy, so stop here, not only when sending.
+  const optOut = await checkCandidateOptOut(auth.supabase, {
+    candidateId: candidate.id,
+    phoneE164: candidate.phone_e164,
+    email: candidate.email,
+  })
+  if (optOut.optedOut) {
+    return NextResponse.json(
+      { error: `Do not contact this candidate. ${optOut.reason ?? ''}`.trim() },
+      { status: 409 }
+    )
   }
 
   // Look up active application if not explicitly supplied

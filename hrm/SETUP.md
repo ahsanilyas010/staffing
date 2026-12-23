@@ -56,7 +56,7 @@ Every file except 002 can be run twice without harm. **Never use `supabase db pu
 
 ## Step 2 — Supabase Edge Functions (removed)
 
-There are none. Two Edge Functions used to sit in `supabase/functions/` but were never deployed, and the same logic runs as Next.js routes: `/api/webhooks/vapi` receives the end-of-call report and `/api/jobs/run` dispatches calls. One implementation is kept so there is one place to fix.
+There are none. Two Edge Functions used to sit in `supabase/functions/` but were never deployed, and the same logic runs as Next.js routes: `/api/webhooks/vapi` receives the end-of-call report and `/api/calls` starts a call. One implementation is kept so there is one place to fix.
 
 ---
 
@@ -110,7 +110,7 @@ from auth.users where email = 'person@example.com';
 1. Import the `hrm/` root directory as a Vercel project
 2. Set all environment variables from `.env.local.example` in Vercel project settings
 3. Set custom domain: `hrm.assorted.group`
-4. Vercel Cron is already configured in `vercel.json` — it hits `/api/jobs/run` once daily (09:00 UTC) to dispatch screening calls, send queued messages, and process the background job queue. **Vercel's Hobby plan only allows daily cron schedules** — if you're on Hobby, this is as frequent as it can run. To dispatch calls and messages closer to real time (e.g. every 5 minutes, as the original spec intends), either upgrade the Vercel project to Pro and tighten the schedule in `vercel.json`, or call `POST /api/jobs/run` from an external scheduler (e.g. a GitHub Actions cron, cron-job.org, or another always-on server) with `Authorization: Bearer $CRON_SECRET`. **`CRON_SECRET` must be set in the Vercel project.** While it is not set, the route refuses every request, including the daily cron, so nothing is dispatched.
+4. Vercel Cron is already configured in `vercel.json`: `/api/cron/reminders` (daily, 10:00 Pakistan time) sends interview and voice screening reminders and settles AI calls whose result never arrived, and `/api/cron/voice-retention` (daily, 09:00) deletes old recordings. **`CRON_SECRET` must be set in the Vercel project**: while it is not, both refuse to run. Vercel's Hobby plan allows daily schedules only, which is enough for both. `/api/jobs/run` (embeddings, probation, timesheets) is not scheduled, because its tables come with 009.
 5. Deploy
 
 ---
@@ -124,13 +124,14 @@ See `.env.local.example` for the full list. Highlights:
 | `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → Settings → API |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API (keep secret — server-side only) |
 | `ANTHROPIC_API_KEY` | console.anthropic.com |
-| `VAPI_API_KEY` / `VAPI_PHONE_NUMBER_ID` / `VAPI_ASSISTANT_ID` / `VAPI_WEBHOOK_SECRET` | Vapi.ai dashboard |
+| `VAPI_API_KEY` / `VAPI_PHONE_NUMBER_ID` | Vapi.ai dashboard. The number is a Twilio number imported into Vapi |
+| `VAPI_WEBHOOK_SECRET` | A long random string you generate. AI calls stay off until all three are set |
 | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_SMS_FROM` / `TWILIO_WHATSAPP_FROM` | Twilio console. `TWILIO_AUTH_TOKEN` also verifies incoming Twilio webhooks, which are refused until it is set |
 | `RESEND_API_KEY` / `EMAIL_FROM` | resend.com |
 | `GOOGLE_CALENDAR_*` | Google Cloud Console OAuth credentials |
-| `CRON_SECRET` | A long random string you generate. `/api/jobs/run` refuses every request until it is set |
+| `CRON_SECRET` | A long random string you generate. The daily jobs refuse to run until it is set |
 | `APP_BASE_URL` | The public address of this app, for example `https://hrm.assorted.group`. Used in links and to verify Twilio webhook signatures |
-| `VOICE_DAILY_BUDGET_USD` / `SCREENING_DAILY_CAP` | Guardrails on the screening dispatcher |
+| `TWILIO_WA_TEMPLATE_*` | See `docs/WHATSAPP_TEMPLATES.md` |
 
 ---
 
@@ -144,10 +145,15 @@ See `.env.local.example` for the full list. Highlights:
 - Bulk CSV import: **Candidates → Import CSV** in the dashboard
 - Referral links: append `?ref=EMP123` to any apply link
 
-### AI voice screening (needs 009)
-- Runs automatically via Vercel Cron (daily on Hobby, or more frequently if upgraded to Pro / an external scheduler is wired up — see Step 7) — no manual trigger needed
-- Calls happen 10:00–20:00 PKT, Monday to Saturday, up to `SCREENING_DAILY_CAP` per day
-- Transcripts, scores, and stage moves happen automatically after each call
+### Interviews (needs 016)
+- **Interviews** page: add the times you can offer. Candidates never see who else booked
+- On a candidate: **Invite to choose a time**. They pick, change or cancel from their link, and everyone gets one reminder
+
+### AI phone calls (needs 016 and the Vapi settings)
+- On a candidate: **Call with AI**. HR starts every call; nothing is dialled automatically
+- Only within the outreach hours, only Pakistani mobile numbers, at most 3 calls to one person in 7 days, and at most the daily limit set under **Outreach & Billing**
+- The assistant says that it is an AI and that the call is recorded, and asks to go on. If the person says no, the recording is deleted
+- The score appears under **Voice Screening**. It never moves or rejects anyone
 
 ### Moving a candidate through the pipeline
 - Pipeline board → drag card to new stage, or Candidate Profile → change stage dropdown

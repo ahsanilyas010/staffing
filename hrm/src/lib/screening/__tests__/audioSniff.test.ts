@@ -16,7 +16,7 @@ describe('audioSniff', () => {
     expect(sniffAudio(mp4)).toEqual({
       ext: 'mp4',
       mimeType: 'audio/mp4',
-      geminiMimeType: 'audio/mp4',
+      geminiMimeType: 'audio/m4a',
     })
 
     const m4a = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20])
