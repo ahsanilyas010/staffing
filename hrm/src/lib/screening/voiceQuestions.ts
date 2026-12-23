@@ -56,7 +56,8 @@ export interface VoiceTaskDefinition {
   previewSeconds?: number
   /** Customer clip for `listening` and `objection` tasks (played once). */
   audioClip?: {
-    storagePath: string
+    /** Served from `public/`. Under /screen, so it opens without a login. */
+    src: string
     speakerLabel: string
     script: string
     durationApproxSeconds: number
@@ -222,9 +223,9 @@ export const VOICE_QUESTION_SETS: Record<string, VoiceQuestionSet> = {
         thinkingSeconds: 5,
         maxDurationSeconds: 90,
         audioClip: {
-          storagePath: 'prompts/v1-set-a/listening.mp3',
+          src: '/screen/clips/v1-set-a/listening.mp3',
           speakerLabel: 'Customer Call (US)',
-          durationApproxSeconds: 28,
+          durationApproxSeconds: 24,
           hideScriptFromCandidate: true,
           script:
             'Hi, my name is David Miller, order number 4829. I ordered two wireless headsets on Tuesday and paid twenty-five dollars extra for express shipping because I need them for a client workshop this Friday morning. Your tracking page still says label created and nobody answered my email from yesterday. If they will not arrive by Thursday evening, I want the express fee refunded and a replacement sent overnight.',
@@ -275,9 +276,9 @@ export const VOICE_QUESTION_SETS: Record<string, VoiceQuestionSet> = {
         thinkingSeconds: 5,
         maxDurationSeconds: 60,
         audioClip: {
-          storagePath: 'prompts/v1-set-a/objection.mp3',
+          src: '/screen/clips/v1-set-a/objection.mp3',
           speakerLabel: 'Prospect (Sarah, Clinic Manager)',
-          durationApproxSeconds: 14,
+          durationApproxSeconds: 13,
           hideScriptFromCandidate: true,
           script:
             'Look, honestly, $199 a month is too expensive for us right now. We already have a local guy who comes by whenever something breaks, and I really do not have time to switch anything this month.',
@@ -344,9 +345,9 @@ export const VOICE_QUESTION_SETS: Record<string, VoiceQuestionSet> = {
         thinkingSeconds: 5,
         maxDurationSeconds: 90,
         audioClip: {
-          storagePath: 'prompts/v1-set-b/listening.mp3',
+          src: '/screen/clips/v1-set-b/listening.mp3',
           speakerLabel: 'Customer Call (UK)',
-          durationApproxSeconds: 27,
+          durationApproxSeconds: 20,
           hideScriptFromCandidate: true,
           script:
             'Hello, this is Claire Bennett calling about policy number 7714. I was charged seventy-eight pounds twice on the fourth of this month after updating my debit card in the app. My bank says both payments went through to your company. I need the duplicate seventy-eight pounds refunded today and written confirmation that my monthly plan stays active.',
@@ -397,9 +398,9 @@ export const VOICE_QUESTION_SETS: Record<string, VoiceQuestionSet> = {
         thinkingSeconds: 5,
         maxDurationSeconds: 60,
         audioClip: {
-          storagePath: 'prompts/v1-set-b/objection.mp3',
+          src: '/screen/clips/v1-set-b/objection.mp3',
           speakerLabel: 'Prospect (Dr. Patel, Clinic Owner)',
-          durationApproxSeconds: 13,
+          durationApproxSeconds: 10,
           hideScriptFromCandidate: true,
           script:
             'I am not interested, thanks. We tried an outside call service two years ago and they kept getting patient names wrong. Just send me an email and I will look at it if I have time.',
@@ -466,9 +467,9 @@ export const VOICE_QUESTION_SETS: Record<string, VoiceQuestionSet> = {
         thinkingSeconds: 5,
         maxDurationSeconds: 90,
         audioClip: {
-          storagePath: 'prompts/v1-set-c/listening.mp3',
+          src: '/screen/clips/v1-set-c/listening.mp3',
           speakerLabel: 'Customer Call (US)',
-          durationApproxSeconds: 28,
+          durationApproxSeconds: 21,
           hideScriptFromCandidate: true,
           script:
             'Hey, this is Marcus Reed from Oakridge Plumbing. Our internet router you installed last Monday keeps dropping out for ten minutes every afternoon right around two o’clock, which kicks our credit card machine offline while customers are paying. We have three technicians waiting on dispatch orders. Can someone test the line right now and send a backup router by tomorrow noon?',
@@ -519,9 +520,9 @@ export const VOICE_QUESTION_SETS: Record<string, VoiceQuestionSet> = {
         thinkingSeconds: 5,
         maxDurationSeconds: 60,
         audioClip: {
-          storagePath: 'prompts/v1-set-c/objection.mp3',
+          src: '/screen/clips/v1-set-c/objection.mp3',
           speakerLabel: 'Prospect (Hannah, Store Founder)',
-          durationApproxSeconds: 14,
+          durationApproxSeconds: 11,
           hideScriptFromCandidate: true,
           script:
             'We are way too small for $890 a month right now, and honestly I am worried an outside team will sound robotic to our customers. Can you just call me back next quarter?',
@@ -571,16 +572,13 @@ export interface CandidateFacingTask {
   productCard?: ProductCard
   previewSeconds?: number
   audioClip?: {
-    signedUrl: string | null
+    src: string
     speakerLabel: string
     durationApproxSeconds: number
   }
 }
 
-export function buildCandidateFacingTasks(
-  set: VoiceQuestionSet,
-  signedClipUrls: Partial<Record<VoiceTaskKey, string | null>>
-): CandidateFacingTask[] {
+export function buildCandidateFacingTasks(set: VoiceQuestionSet): CandidateFacingTask[] {
   return set.tasks.map((task) => ({
     key: task.key,
     order: task.order,
@@ -599,7 +597,7 @@ export function buildCandidateFacingTasks(
     previewSeconds: task.previewSeconds,
     audioClip: task.audioClip
       ? {
-          signedUrl: signedClipUrls[task.key] ?? null,
+          src: task.audioClip.src,
           speakerLabel: task.audioClip.speakerLabel,
           durationApproxSeconds: task.audioClip.durationApproxSeconds,
         }
