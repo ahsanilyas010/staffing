@@ -35,19 +35,18 @@ and 015 as run on 2026-12-22 from the same computer, after a backup in
 | `migrations/014_voice_screening.sql` | Applied 2026-12-22 | Build plan Step 4. Adds `screening_sessions`, `screening_answers`, and append-only `call_evaluations` for browser voice screening. Depends only on 001–007 + 010 (does not depend on 009, 011, 012, or 013). Checked after with `checks/005_verify_014.sql`: three empty tables, row level security on, no access for visitors who are not signed in. See the note on UPDATE under "Known differences". |
 | `migrations/014b_storage_screening_audio.sql` | Applied 2026-12-22 | Build plan Step 4. Private `screening-audio` bucket (5 MB limit, audio MIME types only, zero anon policies). Checked after: the bucket is private, with 3 policies, all for signed-in users. |
 | `migrations/015_companies_and_outreach.sql` | Applied 2026-12-22 | Build plan Step 5. Creates its own 5 tables only (`companies` seeded with Assorted Staffing, `candidate_opt_outs` backfilled from Do Not Contact tags, `outreach_messages`, `hr_outreach_tasks`, and split-currency idempotent `usage_events`). Does not alter `011` or `014` (Step 6a adds `company_id` to all pre-015 tables together). Depends only on 001–008 + 010. Checked after with `checks/006_verify_015.sql`: 1 company, 0 opt-outs (no candidate had the Do Not Contact tag), the other tables empty, the tag trigger enabled. All 18 tables that existed before are unchanged by row count and content hash. |
-| `migrations/016_interviews_and_phone_calls.sql` | **Not applied** | Rest of build plan Step 5. Adds `interview_slots`, `interview_bookings`, `phone_calls` and `book_interview_slot()`, two `reminded_at`/task-key changes on the Step 4 tables, and takes the unused UPDATE privilege away (see "Known differences"). Needs 014 and 015, not 009. Changes no existing row. See "Applying 016". |
+| `migrations/016_interviews_and_phone_calls.sql` | Applied 2026-12-24 | Rest of build plan Step 5. Adds `interview_slots`, `interview_bookings`, `phone_calls` and `book_interview_slot()`, two `reminded_at`/task-key changes on the Step 4 tables, and takes the unused UPDATE privilege away (see "Known differences"). Needs 014 and 015, not 009. Changes no existing row. See "Applying 016". Checked after with `checks/007_verify_016.sql`: all 20 rows true, three new empty tables. All 27 tables that existed before are unchanged by row count and content hash. |
 | `drafts/*.sql` | Not applied | Not migrations. See `drafts/README.md`. |
 
 When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
 
 ### Known differences
 
-`checks/005_verify_014.sql` expects signed-in users to have no UPDATE privilege
-on `screening_answers` and `call_evaluations`. In production they have it, and
-on `cv_evaluations` too: Supabase grants it by default on new tables, and 011
-and 014 revoke it only from `anon`. Row level security is on and none of the
-three tables has an UPDATE policy, so an update by a signed-in user matches no
-rows. 016 revokes the privilege, so both layers agree once it is applied.
+None at the moment. Until 2026-12-24 signed-in users had an UPDATE privilege on
+`cv_evaluations`, `screening_answers` and `call_evaluations`: Supabase grants it
+by default on new tables, and 011 and 014 revoke it only from `anon`. It did
+nothing, because row level security had no UPDATE policy. 016 took it away.
+A database built from 011 and 014 without 016 still has it.
 
 ## Rules
 
@@ -86,6 +85,12 @@ The 2026-12-22 backup (before 011, 014, 014b and 015) is in
 `hrm_backups\2026-12-22\`: `schema.sql`, `data.sql`, `roles.sql` and the full
 output of checks 005 and 006. The SQL files were SHA-256 checked against
 `staging` at `7e0ad63`. The `cvs` files were not copied again, and no restore
+was tested.
+
+The 2026-12-24 backup (before 016) is in `hrm_backups\2026-12-24\`:
+`schema.sql`, `data.sql`, `roles.sql`, both SQL files as run (SHA-256 checked
+against `main` at `9808ea1`), and the output of check 007 and of the
+before/after comparison. The `cvs` files were not copied again, and no restore
 was tested.
 
 How it was done there (Supabase CLI 3.6, Docker running for the dumps;
@@ -268,6 +273,8 @@ Things to know:
   removed; it comes back with timesheets.
 
 ## Applying 016
+
+Steps 1 to 3 were done on 2026-12-24. Kept for the record. Step 4 is still to do.
 
 The app works before and after this file. Until it is applied, the Interviews
 page and the "AI phone call" card say which file is missing, and nothing else
