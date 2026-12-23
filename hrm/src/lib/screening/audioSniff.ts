@@ -40,7 +40,9 @@ export function sniffAudio(bytes: Uint8Array): SniffedAudio | null {
     if (brand === 'M4A ' || brand === 'M4B ') {
       return { ext: 'm4a', mimeType: 'audio/mp4', geminiMimeType: 'audio/m4a' }
     }
-    return { ext: 'mp4', mimeType: 'audio/mp4', geminiMimeType: 'audio/mp4' }
+    // iPhone recordings land here. Same container as M4A, and Gemini's list of
+    // supported audio types has audio/m4a but not audio/mp4.
+    return { ext: 'mp4', mimeType: 'audio/mp4', geminiMimeType: 'audio/m4a' }
   }
 
   // Ogg container (Opus/Vorbis): "OggS"

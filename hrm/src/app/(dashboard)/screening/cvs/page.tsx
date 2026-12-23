@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { getCvEvaluatorConfig } from '@/lib/providers/cvEvaluator'
+import { isOptedOutContact, loadOptedOutContacts } from '@/lib/outreach/optOut'
 import { CV_CRITERIA_VERSION } from '@/lib/screening/rubrics'
 import type { CvEvaluationRow, ScreeningCandidateRow } from '@/lib/screening/types'
 import CvRankingBoard from '@/components/CvRankingBoard'
@@ -18,7 +19,7 @@ export default async function CvRankingPage() {
     { data: hrUser },
     { data: candidates },
     { data: evaluations, error: evalError },
-    { data: dncTags },
+    optedOut,
   ] = await Promise.all([
     user
       ? supabase.from('hr_users').select('role').eq('id', user.id).maybeSingle()
@@ -34,10 +35,7 @@ export default async function CvRankingPage() {
       .select('*')
       .eq('criteria_version', CV_CRITERIA_VERSION)
       .order('created_at', { ascending: false }),
-    supabase
-      .from('candidate_tags')
-      .select('candidate_id, tags!inner(name)')
-      .eq('tags.name', 'Do Not Contact'),
+    loadOptedOutContacts(supabase),
   ])
 
   const tableMissing = Boolean(
@@ -46,7 +44,10 @@ export default async function CvRankingPage() {
   const canWrite = ['admin', 'recruiter', 'hiring_manager'].includes(hrUser?.role ?? '')
   const evaluatorConfig = getCvEvaluatorConfig()
 
-  const dncCandidateIds = (dncTags ?? []).map((t: { candidate_id: string }) => t.candidate_id)
+  // If the opt-out list did not load, mark everyone rather than no one.
+  const dncCandidateIds = (candidates ?? [])
+    .filter((c) => !optedOut || isOptedOutContact(optedOut, c))
+    .map((c) => c.id as string)
 
   return (
     <CvRankingBoard

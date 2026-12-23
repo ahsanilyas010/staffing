@@ -1,7 +1,7 @@
 const providers = [
   { name: 'Supabase', vars: ['NEXT_PUBLIC_SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY'] },
   { name: 'Anthropic (scoring)', vars: ['ANTHROPIC_API_KEY'] },
-  { name: 'Vapi (voice)', vars: ['VAPI_API_KEY', 'VAPI_PHONE_NUMBER_ID', 'VAPI_ASSISTANT_ID', 'VAPI_WEBHOOK_SECRET'] },
+  { name: 'Vapi (AI phone calls)', vars: ['VAPI_API_KEY', 'VAPI_PHONE_NUMBER_ID', 'VAPI_WEBHOOK_SECRET'] },
   { name: 'Twilio (SMS/WhatsApp)', vars: ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_SMS_FROM', 'TWILIO_WHATSAPP_FROM'] },
   { name: 'Resend (email)', vars: ['RESEND_API_KEY', 'EMAIL_FROM'] },
   { name: 'Google Calendar', vars: ['GOOGLE_CALENDAR_CLIENT_ID', 'GOOGLE_CALENDAR_CLIENT_SECRET', 'GOOGLE_CALENDAR_REFRESH_TOKEN'] },

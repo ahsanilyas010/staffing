@@ -1,3 +1,5 @@
+import { statSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   buildCandidateFacingTasks,
@@ -35,17 +37,27 @@ describe('voiceQuestions', () => {
     }
   })
 
-  it('exposes only signed bucket clip URLs and never leaks raw clip scripts to candidates', () => {
-    const set = getQuestionSet('v1-set-a')
-    const tasksWithClip = buildCandidateFacingTasks(set, {
-      listening: 'https://storage.example.com/signed-listening.mp3',
-    })
-    const listening = tasksWithClip.find((t) => t.key === 'listening')
-    const objection = tasksWithClip.find((t) => t.key === 'objection')
+  it('has a real audio file in the app for every customer clip', () => {
+    for (const version of QUESTION_SET_VERSIONS) {
+      const clips = getQuestionSet(version).tasks.flatMap((t) => (t.audioClip ? [t.audioClip] : []))
+      expect(clips).toHaveLength(2)
+      for (const clip of clips) {
+        // Under /screen, so the middleware lets a candidate load it without a login.
+        expect(clip.src).toMatch(/^\/screen\/clips\//)
+        const file = join(process.cwd(), 'public', clip.src)
+        expect(statSync(file).size, clip.src).toBeGreaterThan(50_000)
+      }
+    }
+  })
 
-    expect(listening?.audioClip?.signedUrl).toBe('https://storage.example.com/signed-listening.mp3')
-    expect(objection?.audioClip?.signedUrl).toBeNull()
-    expect(JSON.stringify(tasksWithClip)).not.toContain('David Miller')
+  it('never sends a clip script to the candidate', () => {
+    for (const version of QUESTION_SET_VERSIONS) {
+      const set = getQuestionSet(version)
+      const sent = JSON.stringify(buildCandidateFacingTasks(set))
+      for (const task of set.tasks) {
+        if (task.audioClip) expect(sent).not.toContain(task.audioClip.script.slice(0, 40))
+      }
+    }
   })
 
   it('provides English and Urdu consent copy and deterministic set rotation by seed', () => {

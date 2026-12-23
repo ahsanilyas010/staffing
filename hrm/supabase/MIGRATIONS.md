@@ -35,6 +35,7 @@ and 015 as run on 2026-12-22 from the same computer, after a backup in
 | `migrations/014_voice_screening.sql` | Applied 2026-12-22 | Build plan Step 4. Adds `screening_sessions`, `screening_answers`, and append-only `call_evaluations` for browser voice screening. Depends only on 001–007 + 010 (does not depend on 009, 011, 012, or 013). Checked after with `checks/005_verify_014.sql`: three empty tables, row level security on, no access for visitors who are not signed in. See the note on UPDATE under "Known differences". |
 | `migrations/014b_storage_screening_audio.sql` | Applied 2026-12-22 | Build plan Step 4. Private `screening-audio` bucket (5 MB limit, audio MIME types only, zero anon policies). Checked after: the bucket is private, with 3 policies, all for signed-in users. |
 | `migrations/015_companies_and_outreach.sql` | Applied 2026-12-22 | Build plan Step 5. Creates its own 5 tables only (`companies` seeded with Assorted Staffing, `candidate_opt_outs` backfilled from Do Not Contact tags, `outreach_messages`, `hr_outreach_tasks`, and split-currency idempotent `usage_events`). Does not alter `011` or `014` (Step 6a adds `company_id` to all pre-015 tables together). Depends only on 001–008 + 010. Checked after with `checks/006_verify_015.sql`: 1 company, 0 opt-outs (no candidate had the Do Not Contact tag), the other tables empty, the tag trigger enabled. All 18 tables that existed before are unchanged by row count and content hash. |
+| `migrations/016_interviews_and_phone_calls.sql` | **Not applied** | Rest of build plan Step 5. Adds `interview_slots`, `interview_bookings`, `phone_calls` and `book_interview_slot()`, two `reminded_at`/task-key changes on the Step 4 tables, and takes the unused UPDATE privilege away (see "Known differences"). Needs 014 and 015, not 009. Changes no existing row. See "Applying 016". |
 | `drafts/*.sql` | Not applied | Not migrations. See `drafts/README.md`. |
 
 When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
@@ -46,7 +47,7 @@ on `screening_answers` and `call_evaluations`. In production they have it, and
 on `cv_evaluations` too: Supabase grants it by default on new tables, and 011
 and 014 revoke it only from `anon`. Row level security is on and none of the
 three tables has an UPDATE policy, so an update by a signed-in user matches no
-rows. Revoke the privilege in the next migration so that both layers agree.
+rows. 016 revokes the privilege, so both layers agree once it is applied.
 
 ## Rules
 
@@ -265,6 +266,37 @@ Things to know:
   answers staff record for the client.
 - Clients approving timesheets is not part of this. That old route was
   removed; it comes back with timesheets.
+
+## Applying 016
+
+The app works before and after this file. Until it is applied, the Interviews
+page and the "AI phone call" card say which file is missing, and nothing else
+changes. So the order of deploy and SQL does not matter.
+
+1. Back up first (rule 1).
+2. Run `migrations/016_interviews_and_phone_calls.sql` as one file. It is one
+   transaction and safe to run twice.
+3. Run `checks/007_verify_016.sql` (read-only). Every row must say `true`.
+4. In the app: Interviews, add one time, invite a test candidate with your own
+   email, book it from the link, then cancel it.
+
+To undo before anyone was invited or called: drop `book_interview_slot()` and
+the three tables. After that, fix forward.
+
+Things to know:
+
+- Logins can only read the three tables. All writes go through the app's
+  server, which checks the role first.
+- A candidate has at most one open invitation or booking, and at most one
+  running call. The database enforces both.
+- `/api/cron/reminders` runs once a day at 10 AM Pakistan time. It sends the
+  reminders and settles calls whose result never arrived.
+- An AI call also needs the three `VAPI_*` settings (see `.env.local.example`).
+
+Tested on 2026-12-22 on a local PostgreSQL 16 database built from 001, 003 to
+008, 010 to 015: run twice without an error, check 007 all true, and 20 people
+booking one time with 3 places at the same moment gave exactly 3 bookings. Not
+tested: a copy of the production data.
 
 ## Before 009
 

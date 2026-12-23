@@ -17,6 +17,7 @@ import {
   type BillableEventType,
   type CompanyPricingSettings,
 } from '@/lib/company/defaultCompany'
+import { fetchAllRows } from '@/lib/supabase/fetchAll'
 
 export interface RecordUsageParams {
   companyId?: string
@@ -57,6 +58,26 @@ export interface UsageEventRow {
   reference_type: string | null
   reference_id: string | null
   created_at: string
+}
+
+/** Every usage row from `startIso` up to, but not including, `endIso`. */
+export async function loadUsageEvents(
+  supabase: SupabaseClient,
+  params: { companyId: string; startIso: string; endIso: string }
+) {
+  return fetchAllRows<UsageEventRow>((from, to) =>
+    supabase
+      .from('usage_events')
+      .select(
+        'id, company_id, event_type, reference_key, quantity, unit_cost_usd, total_cost_usd, price_currency, unit_price, total_price, fx_rate_usd_to_price, provider, model_or_channel, reference_type, reference_id, created_at'
+      )
+      .eq('company_id', params.companyId)
+      .gte('created_at', params.startIso)
+      .lt('created_at', params.endIso)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, to)
+  )
 }
 
 export interface UsageBreakdownRow {

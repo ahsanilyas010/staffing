@@ -1,14 +1,19 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   FileText, Phone, Mail, MapPin, Star,
-  ChevronLeft, Plus, ExternalLink, CalendarClock, Check
+  ChevronLeft, Plus, ExternalLink
 } from 'lucide-react'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { moveCandidateStage } from '@/lib/stages'
+import DoNotContactPanel from '@/components/DoNotContactPanel'
+import InterviewInviteButton from '@/components/InterviewInviteButton'
+import PhoneCallPanel from '@/components/PhoneCallPanel'
 import VoiceInviteButton from '@/components/VoiceInviteButton'
+import type { PhoneCallRow } from '@/lib/calls/phoneCalls'
+import type { OptOutCheckResult } from '@/lib/outreach/optOut'
 import { cn, formatDate, formatRelative, scoreColor, initials } from '@/lib/utils'
 import type { Candidate, PipelineStage, Note, Interview } from '@/lib/supabase/types'
 
@@ -25,34 +30,25 @@ interface Props {
   interviews: Interview[]
   cvUrl: string | null
   applications: ApplicationOption[]
+  phoneCalls: PhoneCallRow[]
+  callsNotReady: string | null
+  optOut: OptOutCheckResult
+  canWrite: boolean
+  isAdmin: boolean
 }
 
-export default function CandidateProfile({ candidate: init, stages, notes: initNotes, cvUrl, applications }: Props) {
+export default function CandidateProfile({
+  candidate: init, stages, notes: initNotes, cvUrl, applications, phoneCalls, callsNotReady,
+  optOut, canWrite, isAdmin,
+}: Props) {
   const router  = useRouter()
   const [candidate, setCandidate] = useState(init)
   const [notes, setNotes]         = useState(initNotes)
+  // The server adds notes too (Do Not Contact), so take the new list after a refresh.
+  useEffect(() => setNotes(initNotes), [initNotes])
   const [noteText, setNoteText]   = useState('')
   const [addingNote, setAddingNote] = useState(false)
   const [movingStage, setMovingStage] = useState(false)
-  const [sendingInviteFor, setSendingInviteFor] = useState<string | null>(null)
-  const [invitesSent, setInvitesSent] = useState<Set<string>>(new Set())
-  const [inviteError, setInviteError] = useState<string | null>(null)
-
-  async function sendScheduleEmail(applicationId: string) {
-    setSendingInviteFor(applicationId)
-    setInviteError(null)
-    try {
-      const res = await fetch(`/api/applications/${applicationId}/send-schedule-email`, { method: 'POST' })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error ?? 'Failed to send')
-      setInvitesSent(prev => new Set(prev).add(applicationId))
-    } catch (err) {
-      setInviteError((err as Error).message)
-    } finally {
-      setSendingInviteFor(null)
-    }
-  }
-
   async function changeStage(stageId: string) {
     setMovingStage(true)
     const result = await moveCandidateStage(createClient(), candidate.id, stageId)
@@ -95,6 +91,13 @@ export default function CandidateProfile({ candidate: init, stages, notes: initN
         <ChevronLeft className="h-4 w-4" /> All candidates
       </Link>
 
+      <DoNotContactPanel
+        candidateId={candidate.id}
+        optOut={optOut}
+        canWrite={canWrite}
+        isAdmin={isAdmin}
+      />
+
       {/* Header card */}
       <div className="card p-6">
         <div className="flex items-start gap-4">
@@ -108,7 +111,12 @@ export default function CandidateProfile({ candidate: init, stages, notes: initN
             </h1>
             <p className="text-slate-500">{candidate.preferred_role ?? 'Role not specified'}</p>
             <div className="mt-3 flex flex-wrap gap-4 text-sm text-slate-600">
-              {candidate.email && (
+              {candidate.email && optOut.optedOut && (
+                <span className="flex items-center gap-1">
+                  <Mail className="h-4 w-4" /> {candidate.email}
+                </span>
+              )}
+              {candidate.email && !optOut.optedOut && (
                 <a href={`mailto:${candidate.email}`} className="flex items-center gap-1 hover:text-brand-600">
                   <Mail className="h-4 w-4" /> {candidate.email}
                 </a>
@@ -128,13 +136,15 @@ export default function CandidateProfile({ candidate: init, stages, notes: initN
 
           {/* Actions */}
           <div className="flex flex-col gap-2 shrink-0 items-end">
-            <VoiceInviteButton
-              candidateId={candidate.id}
-              candidateName={`${candidate.first_name} ${candidate.last_name}`.trim()}
-              candidateEmail={candidate.email}
-              candidatePhone={candidate.phone}
-              applicationId={applications[0]?.id ?? null}
-            />
+            {!optOut.optedOut && (
+              <VoiceInviteButton
+                candidateId={candidate.id}
+                candidateName={`${candidate.first_name} ${candidate.last_name}`.trim()}
+                candidateEmail={candidate.email}
+                candidatePhone={candidate.phone}
+                applicationId={applications[0]?.id ?? null}
+              />
+            )}
             {cvUrl && (
               <a href={cvUrl} target="_blank" rel="noopener" className="btn-ghost text-xs">
                 <FileText className="h-3.5 w-3.5" /> CV
@@ -209,47 +219,28 @@ export default function CandidateProfile({ candidate: init, stages, notes: initN
         )}
       </div>
 
-      {/* Interview scheduling */}
-      {applications.length > 0 && (
+      {/* Interview */}
+      {canWrite && !optOut.optedOut && (
         <div className="card p-5 space-y-3">
-          <h2 className="font-semibold text-slate-900">Interview Scheduling</h2>
-          {inviteError && <p className="text-sm text-red-600">{inviteError}</p>}
-          <div className="space-y-2">
-            {applications.map(app => {
-              const sent = invitesSent.has(app.id)
-              const sending = sendingInviteFor === app.id
-              return (
-                <div key={app.id} className="flex items-center justify-between bg-slate-50 rounded-lg px-4 py-3">
-                  <div>
-                    <p className="text-sm font-medium text-slate-900">{app.jobs?.title ?? 'Role not specified'}</p>
-                    <p className="text-xs text-slate-400">Candidate picks their own slot via email link</p>
-                  </div>
-                  <button
-                    onClick={() => sendScheduleEmail(app.id)}
-                    disabled={sending || sent || !candidate.email}
-                    className={cn(
-                      'btn-primary text-xs',
-                      sent && 'bg-emerald-600 hover:bg-emerald-600'
-                    )}
-                    title={!candidate.email ? 'Candidate has no email on file' : undefined}
-                  >
-                    {sent ? (
-                      <>
-                        <Check className="h-3.5 w-3.5" /> Invite sent
-                      </>
-                    ) : sending ? (
-                      'Sending…'
-                    ) : (
-                      <>
-                        <CalendarClock className="h-3.5 w-3.5" /> Send interview invite
-                      </>
-                    )}
-                  </button>
-                </div>
-              )
-            })}
+          <div>
+            <h2 className="font-semibold text-slate-900">Interview</h2>
+            <p className="text-sm text-slate-500">
+              The candidate gets a private link and chooses from the times on the{' '}
+              <Link href="/interviews" className="text-brand-600 hover:underline">Interviews page</Link>.
+            </p>
           </div>
+          <InterviewInviteButton candidateId={candidate.id} applicationId={applications[0]?.id ?? null} />
         </div>
+      )}
+
+      {canWrite && !optOut.optedOut && (
+        <PhoneCallPanel
+          candidateId={candidate.id}
+          applicationId={applications[0]?.id ?? null}
+          phone={candidate.phone}
+          calls={phoneCalls}
+          notReady={callsNotReady}
+        />
       )}
 
       {/* Notes */}

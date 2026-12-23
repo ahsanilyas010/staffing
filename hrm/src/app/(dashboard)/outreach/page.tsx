@@ -3,10 +3,8 @@ import {
   ASSORTED_COMPANY_ID,
   loadCompanyConfig,
 } from '@/lib/company/defaultCompany'
-import {
-  summarizeUsageEvents,
-  type UsageEventRow,
-} from '@/lib/metering/usageLedger'
+import { loadUsageEvents, summarizeUsageEvents } from '@/lib/metering/usageLedger'
+import { isOptedOutContact, loadOptedOutContacts } from '@/lib/outreach/optOut'
 import OutreachDashboard, { type OutreachTaskItem } from '@/components/OutreachDashboard'
 
 export const revalidate = 0
@@ -49,30 +47,27 @@ export default async function OutreachPage() {
         initialTasks={[]}
         initialMonth={currentMonth}
         initialUsageSummary={summarizeUsageEvents([])}
+        initialUsageFailed={false}
       />
     )
   }
 
-  const [company, { data: rawTasks }, { data: rawUsage }] = await Promise.all([
+  const [company, optedOut, { data: rawTasks }, { data: usageRows }] = await Promise.all([
     loadCompanyConfig(supabase, ASSORTED_COMPANY_ID),
+    loadOptedOutContacts(supabase),
     supabase
       .from('hr_outreach_tasks')
       .select(
-        'id, candidate_id, task_type, title, instructions, draft_message, action_url, status, created_at, completed_at, candidates(id, first_name, last_name, phone, email)'
+        'id, candidate_id, task_type, title, instructions, draft_message, action_url, status, created_at, completed_at, candidates(id, first_name, last_name, phone, phone_e164, email)'
       )
       .eq('company_id', ASSORTED_COMPANY_ID)
       .order('created_at', { ascending: false })
       .limit(100),
-    supabase
-      .from('usage_events')
-      .select(
-        'id, company_id, event_type, reference_key, quantity, unit_cost_usd, total_cost_usd, price_currency, unit_price, total_price, fx_rate_usd_to_price, provider, model_or_channel, reference_type, reference_id, created_at'
-      )
-      .eq('company_id', ASSORTED_COMPANY_ID)
-      .gte('created_at', monthStartIso)
-      .lt('created_at', monthEndIso)
-      .order('created_at', { ascending: false })
-      .limit(5000),
+    loadUsageEvents(supabase, {
+      companyId: ASSORTED_COMPANY_ID,
+      startIso: monthStartIso,
+      endIso: monthEndIso,
+    }),
   ])
 
   const tasks: OutreachTaskItem[] = (rawTasks ?? []).map((t) => {
@@ -97,6 +92,11 @@ export default async function OutreachPage() {
             email: (cand.email as string | null) ?? null,
           }
         : null,
+      contact: !optedOut
+        ? 'unverified'
+        : cand && isOptedOutContact(optedOut, cand)
+          ? 'opted_out'
+          : 'allowed',
     }
   })
 
@@ -107,7 +107,8 @@ export default async function OutreachPage() {
       company={company}
       initialTasks={tasks}
       initialMonth={currentMonth}
-      initialUsageSummary={summarizeUsageEvents((rawUsage ?? []) as UsageEventRow[])}
+      initialUsageSummary={summarizeUsageEvents(usageRows ?? [])}
+      initialUsageFailed={!usageRows}
     />
   )
 }

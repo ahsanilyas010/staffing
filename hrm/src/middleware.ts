@@ -22,6 +22,7 @@ const PUBLIC_PATHS = [
   '/api/timesheet',
   '/api/screen',
   '/api/opt-out',
+  '/api/cron/reminders',
   '/api/cron/voice-retention',
   '/api/jobs/run',
 ]

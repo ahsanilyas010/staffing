@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireHrAccess } from '@/lib/auth/guards'
 import { getVoiceEvaluatorConfig } from '@/lib/providers/voiceEvaluator'
+import { findPendingVoiceSessions } from '@/lib/screening/voicePending'
 import { runVoiceSessionEvaluation } from '@/lib/screening/voiceSessionServer'
 import { createServiceClient } from '@/lib/supabase/service'
 
@@ -37,6 +38,8 @@ export async function POST(request: NextRequest) {
 
   const serviceSupabase = createServiceClient()
   let targetSessionIds: string[] = []
+  let stuck = 0
+  let inProgress = 0
 
   if (body.mode === 'rescore_session') {
     if (!body.sessionId) {
@@ -44,15 +47,12 @@ export async function POST(request: NextRequest) {
     }
     targetSessionIds = [body.sessionId]
   } else {
-    const { data: pendingSessions, error } = await serviceSupabase
-      .from('screening_sessions')
-      .select('id')
-      .eq('status', 'submitted')
-      .order('submitted_at', { ascending: true })
-      .limit(body.limit)
+    const { data: pending, error } = await findPendingVoiceSessions(serviceSupabase, {
+      limit: body.limit,
+    })
 
-    if (error) {
-      const missingTable = error.code === '42P01' || error.code === 'PGRST205'
+    if (!pending) {
+      const missingTable = error?.code === '42P01' || error?.code === 'PGRST205'
       return NextResponse.json(
         {
           error: missingTable
@@ -63,7 +63,9 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    targetSessionIds = (pendingSessions ?? []).map((s) => s.id as string)
+    targetSessionIds = pending.ids
+    stuck = pending.stuck
+    inProgress = pending.inProgress
   }
 
   const results = []
@@ -84,6 +86,8 @@ export async function POST(request: NextRequest) {
     scored,
     failed,
     unscorable,
+    stuck,
+    inProgress,
     results,
   })
 }

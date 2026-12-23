@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
@@ -18,6 +18,7 @@ import {
   Sparkles,
   Volume2,
 } from 'lucide-react'
+import WithdrawScreeningButton from '@/components/WithdrawScreeningButton'
 import { createClient } from '@/lib/supabase/client'
 import { moveCandidateStage } from '@/lib/stages'
 import type { PipelineStage } from '@/lib/supabase/types'
@@ -25,7 +26,7 @@ import {
   formatSecondsToMmss,
   parseTimestampToSeconds,
 } from '@/lib/screening/voiceMetrics'
-import type { VoiceTaskKey } from '@/lib/screening/voiceQuestions'
+import { PHONE_QUESTION_SET_VERSION, type VoiceTaskKey } from '@/lib/screening/voiceQuestions'
 import {
   computeVoiceRank,
   VOICE_CRITERIA,
@@ -79,10 +80,17 @@ const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   withdrawn: { label: 'Withdrawn', cls: 'bg-red-50 text-red-600' },
 }
 
+// Audio links work for 10 minutes. Fetch a new one a minute early.
+const AUDIO_URL_REUSE_MS = 9 * 60_000
+
 const CONF_BADGE: Record<string, string> = {
   high: 'bg-emerald-50 text-emerald-700',
   medium: 'bg-amber-50 text-amber-700',
   low: 'bg-red-50 text-red-700',
+}
+
+function isPhoneCall(item: VoiceBoardItem): boolean {
+  return item.session.question_set_version === PHONE_QUESTION_SET_VERSION
 }
 
 export default function VoiceScreeningBoard({
@@ -95,6 +103,8 @@ export default function VoiceScreeningBoard({
 }: Props) {
   const router = useRouter()
   const [items, setItems] = useState(initItems)
+  // router.refresh() sends new props but keeps this state, so copy them over.
+  useEffect(() => setItems(initItems), [initItems])
   const [activeRole, setActiveRole] = useState<BpoRoleId>('bpo_sales')
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [search, setSearch] = useState('')
@@ -108,7 +118,7 @@ export default function VoiceScreeningBoard({
 
   // Audio playback state (short-lived signed URLs cached per answerId)
   const audioElRef = useRef<HTMLAudioElement | null>(null)
-  const [signedUrls, setSignedUrls] = useState<Record<string, string>>({})
+  const [signedUrls, setSignedUrls] = useState<Record<string, { url: string; fetchedAt: number }>>({})
   const [activeAudio, setActiveAudio] = useState<{
     answerId: string
     taskKey: VoiceTaskKey
@@ -204,7 +214,14 @@ export default function VoiceScreeningBoard({
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json.error ?? 'Evaluation failed')
       setEvalMessage(
-        `Processed ${json.processed} session(s): ${json.scored} scored, ${json.failed} failed.`
+        [
+          `Processed ${json.processed} session(s): ${json.scored} scored, ${json.failed} failed.`,
+          json.inProgress > 0 && `${json.inProgress} just submitted and being scored now.`,
+          json.stuck > 0 &&
+            `${json.stuck} failed several times. Open each one and press Re-run to try again.`,
+        ]
+          .filter(Boolean)
+          .join(' ')
       )
       router.refresh()
     } catch (err) {
@@ -225,7 +242,11 @@ export default function VoiceScreeningBoard({
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json.error ?? 'Re-evaluation failed')
-      setEvalMessage(`Appended new evaluation run (${json.scored ? 'scored' : 'failed'}).`)
+      setEvalMessage(
+        json.scored
+          ? 'New score added.'
+          : `The new run failed. ${json.results?.[0]?.errorText ?? ''}`.trim()
+      )
       router.refresh()
     } catch (err) {
       setEvalMessage(err instanceof Error ? err.message : 'Re-evaluation failed')
@@ -242,7 +263,8 @@ export default function VoiceScreeningBoard({
     const answer = answers.find((a) => a.task_key === taskKey)
     if (!answer) return
 
-    let url = signedUrls[answer.id]
+    const cached = signedUrls[answer.id]
+    let url = cached && Date.now() - cached.fetchedAt < AUDIO_URL_REUSE_MS ? cached.url : null
     if (!url) {
       setLoadingAudioId(answer.id)
       try {
@@ -252,8 +274,12 @@ export default function VoiceScreeningBoard({
           alert(json.error ?? 'Could not load audio file.')
           return
         }
-        url = json.signedUrl as string
-        setSignedUrls((prev) => ({ ...prev, [answer.id]: url }))
+        const freshUrl = json.signedUrl as string
+        url = freshUrl
+        setSignedUrls((prev) => ({
+          ...prev,
+          [answer.id]: { url: freshUrl, fetchedAt: Date.now() },
+        }))
       } finally {
         setLoadingAudioId(null)
       }
@@ -337,6 +363,15 @@ export default function VoiceScreeningBoard({
     } finally {
       setSavingReview(false)
     }
+  }
+
+  function handleWithdrawn() {
+    setHrRatingInput('')
+    setHrNotesInput('')
+    setHrCriterionDraft({})
+    setReviewSavedNotice(null)
+    setActiveAudio(null)
+    router.refresh()
   }
 
   async function handleMoveStage(candidateId: string, stageId: string) {
@@ -537,7 +572,7 @@ export default function VoiceScreeningBoard({
                           <div className="flex items-center gap-1.5 text-xs text-slate-400">
                             <span>{item.session.role_track === 'bpo_sales' ? 'Sales' : 'Support'}</span>
                             <span>·</span>
-                            <span>{item.answers.length}/7 clips</span>
+                            <span>{isPhoneCall(item) ? 'Phone call' : `${item.answers.length}/7 clips`}</span>
                             {flagCount > 0 && (
                               <span className="inline-flex items-center gap-0.5 text-amber-600 font-medium">
                                 <Flag className="h-3 w-3" /> {flagCount}
@@ -626,7 +661,9 @@ export default function VoiceScreeningBoard({
                       </Link>
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Set: {selectedItem.session.question_set_version} · Invited{' '}
+                      {isPhoneCall(selectedItem)
+                        ? 'AI phone call ·'
+                        : `Set: ${selectedItem.session.question_set_version} · Invited`}{' '}
                       {formatRelative(selectedItem.session.created_at)}
                       {selectedItem.evaluationRunCount > 1
                         ? ` · ${selectedItem.evaluationRunCount} eval runs stored`
@@ -662,6 +699,17 @@ export default function VoiceScreeningBoard({
                     </button>
                   </div>
                 </div>
+
+                <WithdrawScreeningButton
+                  key={selectedItem.session.id}
+                  sessionId={selectedItem.session.id}
+                  withdrawn={selectedItem.session.status === 'withdrawn'}
+                  deletionPending={
+                    selectedItem.session.status === 'withdrawn' &&
+                    !selectedItem.session.audio_purged_at
+                  }
+                  onWithdrawn={handleWithdrawn}
+                />
 
                 {/* Score summary strip: Voice vs CV side-by-side (never added together) */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
@@ -714,7 +762,8 @@ export default function VoiceScreeningBoard({
                 <div className="flex items-center justify-between">
                   <h3 className="font-semibold text-slate-900 flex items-center gap-2 text-sm">
                     <Volume2 className="h-4 w-4 text-brand-600" />
-                    Audio Recordings ({selectedItem.answers.length} / 7)
+                    Audio Recordings
+                    {!isPhoneCall(selectedItem) && ` (${selectedItem.answers.length} / 7)`}
                   </h3>
                   {activeAudio && (
                     <span className="badge bg-brand-50 text-brand-700">
@@ -1103,7 +1152,7 @@ export default function VoiceScreeningBoard({
                   <button
                     type="button"
                     onClick={() => void saveHrReview(selectedItem.session.id)}
-                    disabled={savingReview}
+                    disabled={savingReview || selectedItem.session.status === 'withdrawn'}
                     className="btn-primary text-xs"
                   >
                     {savingReview ? (

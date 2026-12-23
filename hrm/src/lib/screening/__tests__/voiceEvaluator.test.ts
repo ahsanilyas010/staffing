@@ -146,4 +146,46 @@ describe('gemini shared client & voiceEvaluator', () => {
     const inlineParts = parts.filter((p) => 'inlineData' in p)
     expect(inlineParts).toHaveLength(2)
   })
+
+  describe('a phone call', () => {
+    const run = async (output: Record<string, unknown>) => {
+      const bodies: any[] = []
+      const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        return Response.json({
+          candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(output) }] } }],
+        })
+      }) as typeof fetch
+      const result = await evaluateVoiceSession({
+        questionSetVersion: 'phone-v1',
+        roleTrack: 'bpo_support',
+        modelIdOverride: 'gemini-3.8-flash',
+        apiKeyOverride: 'test-key',
+        fetchImpl,
+        answers: [
+          { taskKey: 'phone_call', mimeType: 'audio/mp3', audioBytes: Buffer.from([0x49, 0x44, 0x33]), durationSeconds: 200 },
+        ],
+      })
+      return { result, body: bodies[0] }
+    }
+    const PHONE_OUTPUT = {
+      ...SAMPLE_MODEL_OUTPUT,
+      evidence: [{ criterion_key: 'clarity', task_key: 'phone_call', timestamp_mmss: '01:10', quote: 'I would call the courier first.' }],
+      transcripts: [{ task_key: 'phone_call', transcript: 'Yes, sure. I would call the courier first.' }],
+      call_outcome: { consent: 'yes', do_not_call_again: false },
+    }
+
+    it('scores only the candidate and returns what they said about the call', async () => {
+      const { result, body } = await run(PHONE_OUTPUT)
+      expect(result.callOutcome).toEqual({ consent: 'yes', do_not_call_again: false })
+      expect(result.transcripts.phone_call).toContain('courier')
+      expect(result.evidence).toHaveLength(1)
+      expect(JSON.stringify(body.systemInstruction ?? body.system_instruction)).toContain('never the assistant')
+      expect(body.generationConfig.responseSchema.required).toContain('call_outcome')
+    })
+
+    it('fails the run when it does not say whether the candidate agreed', async () => {
+      await expect(run({ ...PHONE_OUTPUT, call_outcome: undefined })).rejects.toThrow()
+    })
+  })
 })
