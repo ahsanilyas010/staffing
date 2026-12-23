@@ -6,7 +6,7 @@
 
 ## 6a. Separate Companies & Strict Isolation
 
-### Database Migration (`016_multi_tenant_isolation.sql`)
+### Database Migration (`017_multi_tenant_isolation.sql`)
 1. **`public.company_memberships`**:
    - `(company_id uuid references public.companies(id), auth_user_id uuid references auth.users(id), role text check (role in ('owner','admin','recruiter','hiring_manager','viewer')), created_at, primary key (company_id, auth_user_id))`.
    - Backfill all existing `hr_users` into `company_memberships` for Assorted Staffing (`00000000-0000-4000-8000-000000000001`).
