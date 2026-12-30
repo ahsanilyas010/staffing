@@ -5,6 +5,8 @@ import { NextResponse, type NextRequest } from 'next/server'
 // token, a signature, a shared secret, or it is a form anyone may submit.
 const PUBLIC_PATHS = [
   '/login',
+  '/forgot-password',
+  '/reset-password',
   '/client/login',
   '/client/accept',
   '/apply',
@@ -14,6 +16,7 @@ const PUBLIC_PATHS = [
   '/timesheet',
   '/screen',
   '/opt-out',
+  '/api/forgot-password',
   '/api/apply',
   '/api/webhooks',
   '/api/schedule',
