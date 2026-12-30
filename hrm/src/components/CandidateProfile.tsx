@@ -14,6 +14,7 @@ import PhoneCallPanel from '@/components/PhoneCallPanel'
 import VoiceInviteButton from '@/components/VoiceInviteButton'
 import type { PhoneCallRow } from '@/lib/calls/phoneCalls'
 import type { OptOutCheckResult } from '@/lib/outreach/optOut'
+import { safeExternalHttpUrl } from '@/lib/screening/textUtils'
 import { cn, formatDate, formatRelative, scoreColor, initials } from '@/lib/utils'
 import type { Candidate, PipelineStage, Note, Interview } from '@/lib/supabase/types'
 
@@ -49,6 +50,8 @@ export default function CandidateProfile({
   const [noteText, setNoteText]   = useState('')
   const [addingNote, setAddingNote] = useState(false)
   const [movingStage, setMovingStage] = useState(false)
+  const linkedinUrl = safeExternalHttpUrl(candidate.linkedin_url)
+
   async function changeStage(stageId: string) {
     setMovingStage(true)
     const result = await moveCandidateStage(createClient(), candidate.id, stageId)
@@ -151,8 +154,8 @@ export default function CandidateProfile({
                 <ExternalLink className="h-3 w-3" />
               </a>
             )}
-            {candidate.linkedin_url && (
-              <a href={candidate.linkedin_url} target="_blank" rel="noopener" className="btn-ghost text-xs">
+            {linkedinUrl !== '#' && (
+              <a href={linkedinUrl} target="_blank" rel="noopener noreferrer" className="btn-ghost text-xs">
                 LinkedIn <ExternalLink className="h-3 w-3" />
               </a>
             )}

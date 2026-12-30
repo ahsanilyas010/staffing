@@ -220,10 +220,18 @@ export function isSafeCvStoragePath(path: string | null | undefined): path is st
   return /\.(pdf|docx?)$/i.test(path)
 }
 
+/**
+ * The address to put in a link, or '#' when there is none. Candidates often type
+ * "www.linkedin.com/in/name" without https://, or paste a sentence around the
+ * address, so both are repaired. Only http(s) ever comes out.
+ */
 export function safeExternalHttpUrl(url: string | null | undefined): string {
-  if (!url) return '#'
+  let text = url?.trim()
+  if (!text) return '#'
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/|$)/i.test(text)) text = `https://${text}`
+  else if (!/^https?:/i.test(text)) text = text.match(/https?:\/\/\S+/i)?.[0] ?? text
   try {
-    const parsed = new URL(url.trim())
+    const parsed = new URL(text)
     return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : '#'
   } catch {
     return '#'
