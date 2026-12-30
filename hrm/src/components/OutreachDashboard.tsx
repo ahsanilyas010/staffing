@@ -154,6 +154,8 @@ export default function OutreachDashboard({
         return
       }
       setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status } : t)))
+    } catch {
+      alert('Could not reach the server. Check your connection and try again.')
     } finally {
       setBusyTaskId(null)
     }

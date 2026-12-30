@@ -280,6 +280,9 @@ export default function VoiceScreeningBoard({
           ...prev,
           [answer.id]: { url: freshUrl, fetchedAt: Date.now() },
         }))
+      } catch {
+        alert('Could not reach the server. Check your connection and try again.')
+        return
       } finally {
         setLoadingAudioId(null)
       }

@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import LoadError from '@/components/LoadError'
 
 export const revalidate = 0
 
@@ -9,11 +10,11 @@ export default async function ReportsPage() {
   // Non-live metrics (bench, employees, legacy Vapi call metrics) are hidden until
   // their underlying migrations go live.
   const [
-    { data: summary },
-    { data: recent },
-    { data: candidatesBySource },
-    { data: requisitions },
-    { data: placements },
+    { data: summary, error: summaryError },
+    { data: recent, error: recentError },
+    { data: candidatesBySource, error: candidatesBySourceError },
+    { data: requisitions, error: requisitionsError },
+    { data: placements, error: placementsError },
   ] = await Promise.all([
     supabase.rpc('pipeline_summary'),
     supabase
@@ -55,6 +56,16 @@ export default async function ReportsPage() {
         ) / filledRequisitions.length
       )
     : 0
+
+  // Wrong numbers are worse than none: without every part, show no figures.
+  if (summaryError || recentError || candidatesBySourceError || requisitionsError || placementsError) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl font-bold text-slate-900">Reports</h1>
+        <LoadError what="the reports" />
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-6">
@@ -100,7 +111,7 @@ export default async function ReportsPage() {
           <dl className="space-y-2 text-sm">
             {Object.entries(sourceCounts).map(([source, count]) => (
               <div key={source} className="flex justify-between">
-                <dt className="text-slate-500 capitalize">{source.replace('_', ' ')}</dt>
+                <dt className="text-slate-500 capitalize">{source.replace(/_/g, ' ')}</dt>
                 <dd className="font-medium">{count}</dd>
               </div>
             ))}

@@ -5,6 +5,7 @@ import {
 } from '@/lib/company/defaultCompany'
 import { loadUsageEvents, summarizeUsageEvents } from '@/lib/metering/usageLedger'
 import { isOptedOutContact, loadOptedOutContacts } from '@/lib/outreach/optOut'
+import LoadError from '@/components/LoadError'
 import OutreachDashboard, { type OutreachTaskItem } from '@/components/OutreachDashboard'
 
 export const revalidate = 0
@@ -52,7 +53,7 @@ export default async function OutreachPage() {
     )
   }
 
-  const [company, optedOut, { data: rawTasks }, { data: usageRows }] = await Promise.all([
+  const [company, optedOut, { data: rawTasks, error: tasksError }, { data: usageRows }] = await Promise.all([
     loadCompanyConfig(supabase, ASSORTED_COMPANY_ID),
     loadOptedOutContacts(supabase),
     supabase
@@ -101,14 +102,17 @@ export default async function OutreachPage() {
   })
 
   return (
-    <OutreachDashboard
-      migrationMissing={false}
-      hrRole={hrRole}
-      company={company}
-      initialTasks={tasks}
-      initialMonth={currentMonth}
-      initialUsageSummary={summarizeUsageEvents(usageRows ?? [])}
-      initialUsageFailed={!usageRows}
-    />
+    <div className="space-y-6">
+      {tasksError && <LoadError what="the outreach tasks" />}
+      <OutreachDashboard
+        migrationMissing={false}
+        hrRole={hrRole}
+        company={company}
+        initialTasks={tasks}
+        initialMonth={currentMonth}
+        initialUsageSummary={summarizeUsageEvents(usageRows ?? [])}
+        initialUsageFailed={!usageRows}
+      />
+    </div>
   )
 }

@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import Link from 'next/link'
+import LoadError from '@/components/LoadError'
 import { formatDate, scoreColor, initials, cn } from '@/lib/utils'
 import { orLikeValue } from '@/lib/filters'
 import VoiceInviteButton from '@/components/VoiceInviteButton'
@@ -31,7 +32,7 @@ export default async function CandidatesPage({
     query = query.eq('stage_id', stage)
   }
 
-  const [{ data: candidates }, { data: stages }] = await Promise.all([
+  const [{ data: candidates, error }, { data: stages }] = await Promise.all([
     query,
     supabase.from('pipeline_stages').select('id,name').order('order_index'),
   ])
@@ -67,6 +68,8 @@ export default async function CandidatesPage({
           <Link href="/candidates" className="btn-ghost">Clear</Link>
         )}
       </form>
+
+      {error && <LoadError what="the candidates" />}
 
       {/* Table */}
       <div className="card overflow-hidden">
@@ -131,7 +134,7 @@ export default async function CandidatesPage({
                 </td>
               </tr>
             ))}
-            {(!candidates || candidates.length === 0) && (
+            {!error && (!candidates || candidates.length === 0) && (
               <tr>
                 <td colSpan={7} className="px-4 py-12 text-center text-slate-400">
                   No candidates found
