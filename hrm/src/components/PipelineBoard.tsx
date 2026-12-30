@@ -35,7 +35,7 @@ export default function PipelineBoard({ stages, candidates }: Props) {
   }
 
   return (
-    <div className="flex gap-4 overflow-x-auto pb-4">
+    <div className="flex flex-1 min-h-0 gap-4 overflow-x-auto pb-4">
       {visibleStages.map(stage => {
         const cards = byStage(stage.id)
         return (
@@ -64,7 +64,7 @@ export default function PipelineBoard({ stages, candidates }: Props) {
             </div>
 
             {/* Cards */}
-            <div className="flex flex-col gap-2 px-2 pb-3 min-h-[200px]">
+            <div className="flex flex-1 min-h-0 flex-col gap-2 overflow-y-auto px-2 pb-3">
               {cards.map(c => (
                 <CandidateCard
                   key={c.id}
