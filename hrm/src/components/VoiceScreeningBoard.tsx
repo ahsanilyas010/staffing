@@ -146,6 +146,7 @@ export default function VoiceScreeningBoard({
   )
   const [savingReview, setSavingReview] = useState(false)
   const [reviewSavedNotice, setReviewSavedNotice] = useState<string | null>(null)
+  const [reviewError, setReviewError] = useState<string | null>(null)
   const [movingStageId, setMovingStageId] = useState<string | null>(null)
 
   function selectSession(item: VoiceBoardItem) {
@@ -158,6 +159,7 @@ export default function VoiceScreeningBoard({
     setHrNotesInput(item.session.hr_notes ?? '')
     setHrCriterionDraft(item.session.hr_criterion_scores ?? {})
     setReviewSavedNotice(null)
+    setReviewError(null)
     setActiveAudio(null)
   }
 
@@ -315,6 +317,7 @@ export default function VoiceScreeningBoard({
   async function saveHrReview(sessionId: string) {
     setSavingReview(true)
     setReviewSavedNotice(null)
+    setReviewError(null)
     try {
       const parsedRating =
         hrRatingInput.trim() === ''
@@ -359,7 +362,7 @@ export default function VoiceScreeningBoard({
       )
       setReviewSavedNotice('HR review saved.')
     } catch (err) {
-      setReviewSavedNotice(err instanceof Error ? err.message : 'Save failed')
+      setReviewError(err instanceof Error ? err.message : 'Save failed')
     } finally {
       setSavingReview(false)
     }
@@ -681,6 +684,9 @@ export default function VoiceScreeningBoard({
                       }
                       className="input w-auto text-xs"
                     >
+                      {!selectedItem.candidate.stage_id && (
+                        <option value="" disabled>No stage yet</option>
+                      )}
                       {stages.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.name}
@@ -1140,7 +1146,9 @@ export default function VoiceScreeningBoard({
                 )}
 
                 <div className="flex items-center justify-between gap-3">
-                  {reviewSavedNotice ? (
+                  {reviewError ? (
+                    <span role="alert" className="text-xs text-red-600">{reviewError}</span>
+                  ) : reviewSavedNotice ? (
                     <span className="text-xs text-emerald-700 flex items-center gap-1">
                       <CheckCircle2 className="h-3.5 w-3.5" /> {reviewSavedNotice}
                     </span>
