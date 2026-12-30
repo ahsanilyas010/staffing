@@ -27,6 +27,9 @@ const ContentSidSchema = z
   .trim()
   .regex(/^HX[a-f0-9]{32}$/i, 'Twilio ContentSid must start with HX followed by 32 hex chars')
 
+/** Days a voice recording is kept. See loadRetentionDays in lib/screening/voiceRetention. */
+export const RetentionDaysSchema = z.number().int().min(7).max(3650).default(180)
+
 export const CompanyChannelSettingsSchema = z
   .object({
     enabledChannels: z.array(OutreachChannelSchema).min(1).max(4),
@@ -35,7 +38,7 @@ export const CompanyChannelSettingsSchema = z
     dailyCallCap: z.number().int().min(0).max(1_000).default(30),
     callingHoursStartPkt: z.number().int().min(0).max(23).default(10),
     callingHoursEndPkt: z.number().int().min(1).max(24).default(20),
-    retentionDays: z.number().int().min(7).max(3650).default(180),
+    retentionDays: RetentionDaysSchema,
     whatsappTemplates: z.record(z.string().trim().min(1).max(64), ContentSidSchema).default({}),
   })
   .refine(

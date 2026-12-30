@@ -8,6 +8,8 @@
 
 export const CONSENT_VERSION = 'voice-consent-v2'
 export const RETENTION_DAYS_DEFAULT = 180
+/** Links last up to 30 days, so a shorter period could delete a screening still in progress. */
+export const RETENTION_DAYS_MIN = 30
 
 export const VOICE_TASK_KEYS = [
   'intro',
