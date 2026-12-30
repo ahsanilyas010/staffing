@@ -7,6 +7,7 @@ export default function CsvImportForm() {
   const router = useRouter()
   const [file, setFile] = useState<File | null>(null)
   const [source, setSource] = useState('csv_import')
+  const [consent, setConsent] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<{ imported: number; skipped: number; errors: string[] } | null>(null)
@@ -22,7 +23,7 @@ export default function CsvImportForm() {
       const res = await fetch('/api/candidates/import', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ csv, source }),
+        body: JSON.stringify({ csv, source, consent }),
       })
       const data = await res.json().catch(() => null)
       if (!res.ok || !data) {
@@ -47,7 +48,11 @@ export default function CsvImportForm() {
         <input
           type="file"
           accept=".csv"
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          onChange={(e) => {
+            setFile(e.target.files?.[0] ?? null)
+            // The tick is about one file, so a new file needs a new answer.
+            setConsent(false)
+          }}
           className="block w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-brand-50 file:text-brand-700"
         />
       </div>
@@ -63,6 +68,21 @@ export default function CsvImportForm() {
           <option value="csv_import">Other / manual list</option>
         </select>
       </div>
+      <label className="flex items-start gap-2 text-sm text-slate-600">
+        <input
+          type="checkbox"
+          checked={consent}
+          onChange={(e) => setConsent(e.target.checked)}
+          disabled={submitting}
+          className="mt-1"
+        />
+        <span>
+          Everyone in this file agreed that we may keep and use their information for recruitment.
+          <span className="block text-xs text-slate-500">
+            Not sure? Leave it unticked. They are still imported, but saved without consent.
+          </span>
+        </span>
+      </label>
       <button
         onClick={handleImport}
         disabled={!file || submitting}
