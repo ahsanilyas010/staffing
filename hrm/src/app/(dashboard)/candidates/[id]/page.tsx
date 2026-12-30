@@ -17,7 +17,7 @@ export default async function CandidatePage({ params }: { params: { id: string }
 
   const [
     { data: hrUser },
-    { data: candidate },
+    { data: candidate, error: candidateError },
     { data: stages },
     { data: notes },
     { data: interviews },
@@ -29,7 +29,7 @@ export default async function CandidatePage({ params }: { params: { id: string }
       .from('candidates')
       .select('*, stage:pipeline_stages(*), assignee:hr_users(id,full_name,email,role)')
       .eq('id', params.id)
-      .single(),
+      .maybeSingle(),
     supabase
       .from('pipeline_stages')
       .select('*')
@@ -58,6 +58,10 @@ export default async function CandidatePage({ params }: { params: { id: string }
       .limit(10),
   ])
 
+  // 22P02: the address does not hold a valid id. Any other error is ours.
+  if (candidateError && candidateError.code !== '22P02') {
+    throw new Error(`Could not load the candidate: ${candidateError.message}`)
+  }
   if (!candidate) notFound()
 
   const optOut = await checkCandidateOptOut(supabase, {
