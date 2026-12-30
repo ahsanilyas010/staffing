@@ -155,6 +155,8 @@ export default function VoiceInviteButton({
       } else {
         setDispatchNotice(`Sent via ${json.channel}.`)
       }
+    } catch {
+      setDispatchNotice('Lost the connection. Check the Outreach page before you send it again.')
     } finally {
       setDispatching(false)
     }
