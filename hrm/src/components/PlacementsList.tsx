@@ -27,6 +27,7 @@ const today = () => new Date().toISOString().slice(0, 10)
 const name = (x: WhoAndWhere) => `${x.candidates?.first_name ?? ''} ${x.candidates?.last_name ?? ''}`.trim() || 'Unknown'
 const role = (x: WhoAndWhere) => `${x.requisitions?.title ?? 'Role'} at ${x.requisitions?.clients?.name ?? 'client'}`
 const pkr = (n: number | null) => (n === null ? '—' : `PKR ${Number(n).toLocaleString()}`)
+const NO_TERMS = { start_date: '', bill_rate_pkr: '', pay_rate_pkr: '' }
 
 export default function PlacementsList({
   readyToPlace,
@@ -42,7 +43,7 @@ export default function PlacementsList({
   const [busy, setBusy] = useState(false)
 
   const [placingId, setPlacingId] = useState<string | null>(null)
-  const [place, setPlace] = useState({ start_date: '', bill_rate_pkr: '', pay_rate_pkr: '' })
+  const [place, setPlace] = useState(NO_TERMS)
 
   const [endingId, setEndingId] = useState<string | null>(null)
   const [end, setEnd] = useState({ status: 'ended', end_date: today() })
@@ -75,7 +76,6 @@ export default function PlacementsList({
   async function confirmPlace(id: string) {
     if (await send(`/api/requisition-candidates/${id}/place`, 'POST', place)) {
       setPlacingId(null)
-      setPlace({ start_date: '', bill_rate_pkr: '', pay_rate_pkr: '' })
     }
   }
 
@@ -104,7 +104,11 @@ export default function PlacementsList({
                   </div>
                   {editable && (
                     <button
-                      onClick={() => setPlacingId(placingId === rc.id ? null : rc.id)}
+                      onClick={() => {
+                        setPlacingId(placingId === rc.id ? null : rc.id)
+                        // Never carry one person's date and pay over to the next.
+                        setPlace(NO_TERMS)
+                      }}
                       className="btn-primary text-xs"
                     >
                       {placingId === rc.id ? 'Cancel' : 'Place'}
