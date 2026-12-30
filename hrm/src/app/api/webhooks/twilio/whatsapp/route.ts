@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
-import { appUrl } from '@/lib/appUrl'
+import { GENERAL_APPLY_URL } from '@/lib/appUrl'
 import { findCandidateIdsByPhone } from '@/lib/candidatesByPhone'
 import { isStopKeyword, recordCandidateOptOut } from '@/lib/outreach/optOut'
 import { readVerifiedTwilioForm } from '@/lib/providers/twilioWebhook'
@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
     })
   }
 
-  const replyText = `Thanks for reaching out to Assorted Staffing! Browse open roles and apply here: ${appUrl('/apply')}`
+  const replyText = `Thanks for reaching out to Assorted Staffing! Send us your CV here: ${GENERAL_APPLY_URL}`
   const twiml = `<Response><Message>${replyText}</Message></Response>`
 
   return new NextResponse(twiml, {

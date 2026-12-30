@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { fetchAllRows } from '@/lib/supabase/fetchAll'
 import PlacementsList from '@/components/PlacementsList'
 import { canWrite } from '@/lib/clientRequirements'
 import type { HrUserRole } from '@/lib/supabase/types'
@@ -11,15 +12,23 @@ export default async function PlacementsPage() {
   const supabase = createClient()
 
   const [ready, placed, { data: role }] = await Promise.all([
-    supabase
-      .from('requisition_candidates')
-      .select(`id, ${WHO_AND_WHERE}`)
-      .eq('status', 'client_approved')
-      .order('responded_at', { ascending: true }),
-    supabase
-      .from('placements')
-      .select(`id, start_date, end_date, status, bill_rate_pkr, pay_rate_pkr, guarantee_until, ${WHO_AND_WHERE}`)
-      .order('created_at', { ascending: false }),
+    fetchAllRows((from, to) =>
+      supabase
+        .from('requisition_candidates')
+        .select(`id, ${WHO_AND_WHERE}`)
+        .eq('status', 'client_approved')
+        .order('responded_at', { ascending: true })
+        .order('id')
+        .range(from, to)
+    ),
+    fetchAllRows<{ status: string }>((from, to) =>
+      supabase
+        .from('placements')
+        .select(`id, start_date, end_date, status, bill_rate_pkr, pay_rate_pkr, guarantee_until, ${WHO_AND_WHERE}`)
+        .order('created_at', { ascending: false })
+        .order('id')
+        .range(from, to)
+    ),
     supabase.rpc('hr_role'),
   ])
   const loadError = ready.error ?? placed.error

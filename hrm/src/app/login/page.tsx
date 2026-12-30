@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 
@@ -71,6 +72,9 @@ export default function LoginPage() {
           <button type="submit" className="btn-primary w-full justify-center" disabled={loading}>
             {loading ? 'Signing in…' : 'Sign in'}
           </button>
+          <p className="text-center text-sm">
+            <Link href="/forgot-password" className="text-brand-600 hover:underline">Forgot your password?</Link>
+          </p>
         </form>
       </div>
     </div>

@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
+import { fetchAllRows } from '@/lib/supabase/fetchAll'
 import { cn, formatRelative } from '@/lib/utils'
 import { orLikeValue } from '@/lib/filters'
 import {
@@ -20,24 +21,30 @@ export default async function RequirementsPage(props: { searchParams: Promise<Pa
   const urgency  = searchParams.urgency || ''
   const assigned = searchParams.assigned || ''
 
-  let query = supabase
-    .from('client_requirements')
-    .select('*, assignee:hr_users(id,full_name,email)')
-    .order('created_at', { ascending: false })
+  const requirementsPage = (from: number, to: number) => {
+    let query = supabase
+      .from('client_requirements')
+      .select('*, assignee:hr_users(id,full_name,email)')
+      .order('created_at', { ascending: false })
+      .order('id')
 
-  if (q) {
-    const v = orLikeValue(q)
-    query = query.or(`company_name.ilike.${v},contact_name.ilike.${v},email.ilike.${v},roles.ilike.${v}`)
+    if (q) {
+      const v = orLikeValue(q)
+      query = query.or(`company_name.ilike.${v},contact_name.ilike.${v},email.ilike.${v},roles.ilike.${v}`)
+    }
+    if (status)   query = query.eq('status', status)
+    if (type)     query = query.eq('hiring_type', type)
+    if (urgency)  query = query.eq('urgency', urgency)
+    if (assigned === 'unassigned') query = query.is('assigned_to', null)
+    else if (assigned)             query = query.eq('assigned_to', assigned)
+    return query.range(from, to)
   }
-  if (status)   query = query.eq('status', status)
-  if (type)     query = query.eq('hiring_type', type)
-  if (urgency)  query = query.eq('urgency', urgency)
-  if (assigned === 'unassigned') query = query.is('assigned_to', null)
-  else if (assigned)             query = query.eq('assigned_to', assigned)
 
   const [{ data: requirements, error }, { data: statusRows }, { data: hrUsers }] = await Promise.all([
-    query,
-    supabase.from('client_requirements').select('status'),
+    fetchAllRows<ClientRequirement>(requirementsPage),
+    fetchAllRows<{ status: string }>((from, to) =>
+      supabase.from('client_requirements').select('status').order('id').range(from, to)
+    ),
     supabase.from('hr_users').select('id,full_name,email').order('full_name'),
   ])
 
@@ -45,7 +52,7 @@ export default async function RequirementsPage(props: { searchParams: Promise<Pa
   for (const r of statusRows ?? []) counts.set(r.status, (counts.get(r.status) ?? 0) + 1)
 
   const filtering = Boolean(q || status || type || urgency || assigned)
-  const rows = (requirements ?? []) as ClientRequirement[]
+  const rows = requirements ?? []
 
   // Keep the other filters when clicking a status card
   const statusHref = (value: string) => {

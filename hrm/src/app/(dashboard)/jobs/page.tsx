@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { fetchAllRows } from '@/lib/supabase/fetchAll'
 import { formatDate, cn } from '@/lib/utils'
 import type { Job } from '@/lib/supabase/types'
 
@@ -13,10 +14,9 @@ const statusColors: Record<string, string> = {
 
 export default async function JobsPage() {
   const supabase = createClient()
-  const { data: jobs } = await supabase
-    .from('jobs')
-    .select('*')
-    .order('created_at', { ascending: false })
+  const { data: jobs } = await fetchAllRows<Job>((from, to) =>
+    supabase.from('jobs').select('*').order('created_at', { ascending: false }).order('id').range(from, to)
+  )
 
   return (
     <div className="space-y-6">

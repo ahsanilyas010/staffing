@@ -4,11 +4,13 @@ import { requireHrAccess } from '@/lib/auth/guards'
 import { ASSORTED_COMPANY_ID } from '@/lib/company/defaultCompany'
 import { CV_BUCKET } from '@/lib/cv'
 import { recordUsageEvent } from '@/lib/metering/usageLedger'
+import { isOptedOutContact, loadOptedOutContacts } from '@/lib/outreach/optOut'
 import { evaluateCv, getCvEvaluatorConfig } from '@/lib/providers/cvEvaluator'
 import { extractCvTextFromBuffer } from '@/lib/screening/cvTextExtractor'
 import { CV_CRITERIA_VERSION, CV_SCHEMA_VERSION } from '@/lib/screening/rubrics'
 import { isSafeCvStoragePath, stripCvPii } from '@/lib/screening/textUtils'
 import type { CvEvaluationOutcome } from '@/lib/screening/types'
+import { fetchAllRows } from '@/lib/supabase/fetchAll'
 import { createServiceClient } from '@/lib/supabase/service'
 
 export const maxDuration = 60
@@ -26,6 +28,7 @@ interface CandidateBatchRow {
   last_name: string
   email: string
   phone: string | null
+  phone_e164: string | null
   preferred_role: string | null
   experience_years: string | null
   cv_file_path: string | null
@@ -61,27 +64,34 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 })
   }
 
-  // Query only 001–007 safe columns; read opt-outs from candidate_opt_outs (015).
+  // Every row is needed here: past the 1,000-row limit a missing evaluation
+  // would look like an unscored CV and be paid for again.
   const [
     { data: candidates, error: candErr },
     { data: existingEvals, error: evalErr },
-    { data: optOutRows, error: optOutErr },
+    optedOut,
   ] = await Promise.all([
-    auth.supabase
-      .from('candidates')
-      .select('id, first_name, last_name, email, phone, preferred_role, experience_years, cv_file_path, cv_file_name')
-      .not('cv_file_path', 'is', null)
-      .order('created_at', { ascending: false }),
-    auth.supabase
-      .from('cv_evaluations')
-      .select('candidate_id, cv_file_path, outcome, created_at')
-      .eq('criteria_version', CV_CRITERIA_VERSION)
-      .order('created_at', { ascending: false }),
-    auth.supabase
-      .from('candidate_opt_outs')
-      .select('candidate_id')
-      .eq('company_id', ASSORTED_COMPANY_ID)
-      .eq('channel', 'all'),
+    fetchAllRows<CandidateBatchRow>((from, to) =>
+      auth.supabase
+        .from('candidates')
+        .select(
+          'id, first_name, last_name, email, phone, phone_e164, preferred_role, experience_years, cv_file_path, cv_file_name'
+        )
+        .not('cv_file_path', 'is', null)
+        .order('created_at', { ascending: false })
+        .order('id')
+        .range(from, to)
+    ),
+    fetchAllRows<ExistingEvalLite>((from, to) =>
+      auth.supabase
+        .from('cv_evaluations')
+        .select('candidate_id, cv_file_path, outcome, created_at')
+        .eq('criteria_version', CV_CRITERIA_VERSION)
+        .order('created_at', { ascending: false })
+        .order('id')
+        .range(from, to)
+    ),
+    loadOptedOutContacts(auth.supabase),
   ])
 
   if (candErr) {
@@ -98,32 +108,29 @@ export async function POST(request: NextRequest) {
       { status: missingTable ? 503 : 500 }
     )
   }
-  if (optOutErr) {
-    const missingTable = optOutErr.code === '42P01' || optOutErr.code === 'PGRST205'
+  if (!optedOut) {
     return NextResponse.json(
       {
-        error: missingTable
-          ? 'The candidate_opt_outs table does not exist yet — run migration 015_companies_and_outreach.sql before running CV scoring.'
-          : 'Could not verify candidate opt-outs (fail-closed); CV scoring aborted.',
+        error:
+          'Could not verify candidate opt-outs (fail-closed); CV scoring aborted. If this keeps happening, check that migration 015 is applied.',
       },
-      { status: missingTable ? 503 : 500 }
+      { status: 503 }
     )
   }
 
-  const dncSet = new Set((optOutRows ?? []).map((t: { candidate_id: string }) => t.candidate_id))
-
   // Latest evaluation per candidate for the active criteria version
   const latestByCandidate = new Map<string, ExistingEvalLite>()
-  for (const row of (existingEvals ?? []) as ExistingEvalLite[]) {
+  for (const row of existingEvals ?? []) {
     if (!latestByCandidate.has(row.candidate_id)) {
       latestByCandidate.set(row.candidate_id, row)
     }
   }
 
-  const allWithCv = (candidates ?? []) as CandidateBatchRow[]
+  // Someone who opted out on one record is left out on every record that has
+  // the same phone number or email.
+  const allWithCv = (candidates ?? []).filter((c) => !isOptedOutContact(optedOut, c))
 
   const isUnscored = (c: CandidateBatchRow): boolean => {
-    if (dncSet.has(c.id)) return false
     const latest = latestByCandidate.get(c.id)
     if (!latest) return true
     // Re-score if candidate later uploaded a different CV file
@@ -131,7 +138,6 @@ export async function POST(request: NextRequest) {
   }
 
   const isFailed = (c: CandidateBatchRow): boolean => {
-    if (dncSet.has(c.id)) return false
     const latest = latestByCandidate.get(c.id)
     return Boolean(latest && latest.outcome === 'failed' && latest.cv_file_path === c.cv_file_path)
   }
@@ -141,7 +147,7 @@ export async function POST(request: NextRequest) {
   let queue: CandidateBatchRow[] = []
   if (body.mode === 'rescore_ids') {
     const wanted = new Set(body.candidateIds ?? [])
-    queue = allWithCv.filter((c) => !dncSet.has(c.id) && wanted.has(c.id)).slice(0, body.limit)
+    queue = allWithCv.filter((c) => wanted.has(c.id)).slice(0, body.limit)
   } else if (body.mode === 'retry_failed') {
     queue = allWithCv.filter((c) => !excluded.has(c.id) && isFailed(c)).slice(0, body.limit)
   } else {

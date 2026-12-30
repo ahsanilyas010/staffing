@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
-import ClientsList from '@/components/ClientsList'
+import { fetchAllRows } from '@/lib/supabase/fetchAll'
+import ClientsList, { type Client, type ClientLogin } from '@/components/ClientsList'
 import { canWrite } from '@/lib/clientRequirements'
 import type { HrUserRole } from '@/lib/supabase/types'
 
@@ -9,10 +10,24 @@ export default async function ClientsPage() {
   const supabase = createClient()
 
   const [{ data: clients, error }, { data: logins }, { data: role }] = await Promise.all([
-    supabase.from('clients').select('id, name, payroll_model, contacts').order('created_at', { ascending: false }),
+    fetchAllRows<Client>((from, to) =>
+      supabase
+        .from('clients')
+        .select('id, name, payroll_model, contacts')
+        .order('created_at', { ascending: false })
+        .order('id')
+        .range(from, to)
+    ),
     // Portal logins come with migration 013. Before it is applied this query
     // fails, logins is null, and the list simply leaves that column out.
-    supabase.from('client_users').select('id, client_id, email, created_at').order('created_at'),
+    fetchAllRows<ClientLogin>((from, to) =>
+      supabase
+        .from('client_users')
+        .select('id, client_id, email, created_at')
+        .order('created_at')
+        .order('id')
+        .range(from, to)
+    ),
     supabase.rpc('hr_role'),
   ])
 

@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { fetchAllRows } from '@/lib/supabase/fetchAll'
 import LoadError from '@/components/LoadError'
 
 export const revalidate = 0
@@ -11,7 +12,7 @@ export default async function ReportsPage() {
   // their underlying migrations go live.
   const [
     { data: summary, error: summaryError },
-    { data: recent, error: recentError },
+    { count: recent, error: recentError },
     { data: candidatesBySource, error: candidatesBySourceError },
     { data: requisitions, error: requisitionsError },
     { data: placements, error: placementsError },
@@ -19,15 +20,21 @@ export default async function ReportsPage() {
     supabase.rpc('pipeline_summary'),
     supabase
       .from('candidates')
-      .select('created_at')
+      .select('id', { count: 'exact', head: true })
       .gte('created_at', new Date(Date.now() - 30 * 86_400_000).toISOString()),
-    supabase.from('candidates').select('source'),
-    supabase.from('requisitions').select('id, status, created_at, filled_at'),
-    supabase.from('placements').select('id, status'),
+    fetchAllRows<{ source: string | null }>((from, to) =>
+      supabase.from('candidates').select('source').order('id').range(from, to)
+    ),
+    fetchAllRows<{ id: string; status: string; created_at: string; filled_at: string | null }>((from, to) =>
+      supabase.from('requisitions').select('id, status, created_at, filled_at').order('id').range(from, to)
+    ),
+    fetchAllRows<{ id: string; status: string }>((from, to) =>
+      supabase.from('placements').select('id, status').order('id').range(from, to)
+    ),
   ])
 
   const totalCandidates = summary?.reduce((a: number, r: { count: number }) => a + r.count, 0) ?? 0
-  const last30Days = recent?.length ?? 0
+  const last30Days = recent ?? 0
 
   const sourceCounts = (candidatesBySource ?? []).reduce<Record<string, number>>((acc, c: any) => {
     const key = c.source ?? 'unknown'
