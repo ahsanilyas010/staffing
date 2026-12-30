@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import RequisitionsList from '@/components/RequisitionsList'
 import { canWrite } from '@/lib/clientRequirements'
@@ -39,6 +40,12 @@ export default async function RequisitionsPage({ searchParams }: { searchParams:
           What each client has asked for, the candidates put forward, and the client&apos;s answer
         </p>
       </div>
+      {isUuid(searchParams.client) && (
+        <p className="text-sm text-slate-600">
+          Showing only {clients?.find((c) => c.id === searchParams.client)?.name ?? 'one client'}.{' '}
+          <Link href="/requisitions" className="text-brand-600 hover:underline">Show all requisitions</Link>
+        </p>
+      )}
       {error && (
         <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2" role="alert">
           Could not load requisitions: {error.message}

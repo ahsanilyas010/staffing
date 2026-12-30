@@ -8,7 +8,9 @@ export function cn(...inputs: ClassValue[]) {
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return '—'
   return new Intl.DateTimeFormat('en-GB', {
-    day: '2-digit', month: 'short', year: 'numeric'
+    day: '2-digit', month: 'short', year: 'numeric',
+    // The server runs in UTC. Without this it can show another day than the browser.
+    timeZone: 'Asia/Karachi',
   }).format(new Date(iso))
 }
 

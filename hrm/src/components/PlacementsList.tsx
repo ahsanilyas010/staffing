@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { PKT_OFFSET_MS } from '@/lib/interviews/slots'
 import { formatDate } from '@/lib/utils'
 
 interface WhoAndWhere {
@@ -23,7 +24,8 @@ interface Placement extends WhoAndWhere {
   guarantee_until: string | null
 }
 
-const today = () => new Date().toISOString().slice(0, 10)
+// The date in Pakistan: the UTC date is still yesterday until 5 AM there.
+const today = () => new Date(Date.now() + PKT_OFFSET_MS).toISOString().slice(0, 10)
 const name = (x: WhoAndWhere) => `${x.candidates?.first_name ?? ''} ${x.candidates?.last_name ?? ''}`.trim() || 'Unknown'
 const role = (x: WhoAndWhere) => `${x.requisitions?.title ?? 'Role'} at ${x.requisitions?.clients?.name ?? 'client'}`
 const pkr = (n: number | null) => (n === null ? '—' : `PKR ${Number(n).toLocaleString()}`)
