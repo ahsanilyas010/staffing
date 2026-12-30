@@ -35,14 +35,14 @@ export default function PipelineBoard({ stages, candidates }: Props) {
   }
 
   return (
-    <div className="flex flex-1 min-h-0 gap-4 overflow-x-auto pb-4">
+    <div className="flex flex-1 min-h-0 gap-4 overflow-x-auto pb-2">
       {visibleStages.map(stage => {
         const cards = byStage(stage.id)
         return (
           <div
             key={stage.id}
             className={cn(
-              'w-64 shrink-0 rounded-xl bg-slate-100 flex flex-col transition-colors',
+              'w-60 shrink-0 rounded-xl bg-slate-100 flex flex-col transition-colors',
               over === stage.id && 'bg-brand-50 ring-2 ring-brand-300'
             )}
             onDragOver={e => { e.preventDefault(); setOver(stage.id) }}

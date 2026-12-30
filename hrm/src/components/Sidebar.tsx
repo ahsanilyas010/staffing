@@ -46,19 +46,19 @@ export default function Sidebar({
   return (
     <aside className="sticky top-0 h-screen w-60 shrink-0 flex flex-col bg-white border-r border-slate-200">
       {/* Logo */}
-      <div className="px-5 py-5 border-b border-slate-100">
+      <div className="px-5 py-4 border-b border-slate-100">
         <span className="font-bold text-brand-600 text-lg tracking-tight">Assorted Staffing</span>
         <p className="text-xs text-slate-400 mt-0.5">HRM Portal</p>
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-4 space-y-0.5">
+      <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-0.5">
         {nav.map(({ href, label, icon: Icon }) => (
           <Link
             key={href}
             href={href}
             className={cn(
-              'flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
+              'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
               pathname.startsWith(href)
                 ? 'bg-brand-50 text-brand-600'
                 : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
@@ -79,9 +79,9 @@ export default function Sidebar({
       </nav>
 
       {/* User footer */}
-      <div className="px-3 py-4 border-t border-slate-100">
+      <div className="px-3 py-3 border-t border-slate-100">
         {user && (
-          <div className="flex items-center gap-3 px-2 mb-3">
+          <div className="flex items-center gap-3 px-2 mb-2">
             <div className="h-8 w-8 rounded-full bg-brand-100 text-brand-700 text-xs font-bold
                             flex items-center justify-center shrink-0">
               {initials(user.full_name?.split(' ')[0] ?? user.email[0], user.full_name?.split(' ')[1] ?? '')}

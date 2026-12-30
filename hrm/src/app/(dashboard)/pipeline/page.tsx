@@ -35,24 +35,32 @@ export default async function PipelinePage({
     candidatesQuery,
   ])
 
+  // The board leaves these two columns out, so say how many people are in them.
+  const total = candidates?.length ?? 0
+  const closed = (stages ?? [])
+    .filter(s => s.stage_type === 'hired' || s.stage_type === 'rejected')
+    .map(s => ({ name: s.name, count: (candidates ?? []).filter(c => c.stage_id === s.id).length }))
+    .filter(s => s.count > 0)
+
   return (
     // Fills the window below the layout's padding (p-6 / lg:p-8), so the page
     // itself does not scroll and each stage column scrolls on its own.
-    <div className="flex flex-col gap-6 min-h-[28rem] h-[calc(100vh-3rem)] lg:h-[calc(100vh-4rem)]">
+    <div className="flex flex-col gap-4 min-h-[28rem] h-[calc(100vh-3rem)] lg:h-[calc(100vh-4rem)]">
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Pipeline</h1>
           <p className="text-slate-500 text-sm mt-0.5">
-            {candidates?.length ?? 0} {q ? 'matching candidates' : 'candidates'} across {stages?.length ?? 0} stages
+            {total} {q ? 'matching' : 'in total'}
+            {closed.length > 0 && ` (${closed.map(s => `${s.count} ${s.name}`).join(', ')}, not on the board)`}
           </p>
         </div>
-        <form className="flex gap-3 flex-wrap">
+        <form className="flex items-center gap-2">
           <input
             name="q"
             defaultValue={q}
             placeholder="Search by name, email, or role"
             aria-label="Search by name, email, or role"
-            className="input max-w-xs"
+            className="input w-64"
             autoComplete="off"
           />
           <button type="submit" className="btn-primary">Search</button>
