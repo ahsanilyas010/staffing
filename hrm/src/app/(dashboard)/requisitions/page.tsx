@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
+import { fetchAllRows } from '@/lib/supabase/fetchAll'
 import RequisitionsList from '@/components/RequisitionsList'
 import { canWrite } from '@/lib/clientRequirements'
 import { isUuid } from '@/lib/clients'
@@ -10,27 +11,40 @@ export const revalidate = 0
 export default async function RequisitionsPage({ searchParams }: { searchParams: { client?: string } }) {
   const supabase = createClient()
 
-  let query = supabase
-    .from('requisitions')
-    .select(
-      'id, title, headcount, status, created_at, requirement_id, clients(id, name), ' +
-      'requisition_candidates(id, status, candidates(id, first_name, last_name, preferred_role, experience_years)), ' +
-      'placements(status)'
-    )
-    .order('created_at', { ascending: false })
+  const requisitionsPage = (from: number, to: number) => {
+    let query = supabase
+      .from('requisitions')
+      .select(
+        'id, title, headcount, status, created_at, requirement_id, clients(id, name), ' +
+        'requisition_candidates(id, status, candidates(id, first_name, last_name, preferred_role, experience_years)), ' +
+        'placements(status)'
+      )
+      .order('created_at', { ascending: false })
+      .order('id')
 
-  if (isUuid(searchParams.client)) query = query.eq('client_id', searchParams.client)
+    if (isUuid(searchParams.client)) query = query.eq('client_id', searchParams.client)
+    return query.range(from, to)
+  }
 
   const [{ data: requisitions, error }, { data: clients }, { data: role }, { data: answers }] = await Promise.all([
-    query,
-    supabase.from('clients').select('id, name').order('name'),
+    fetchAllRows(requisitionsPage),
+    fetchAllRows<{ id: string; name: string }>((from, to) =>
+      supabase.from('clients').select('id, name').order('name').order('id').range(from, to)
+    ),
     supabase.rpc('hr_role'),
     // Who gave each answer (the client in the portal, or a member of staff)
     // comes with migration 013. Asked for on its own so that this page still
     // loads before 013 is applied: the query then fails and nothing is shown.
-    supabase.from('requisition_candidates').select('id, responded_by').not('responded_by', 'is', null),
+    fetchAllRows<{ id: string; responded_by: string }>((from, to) =>
+      supabase
+        .from('requisition_candidates')
+        .select('id, responded_by')
+        .not('responded_by', 'is', null)
+        .order('id')
+        .range(from, to)
+    ),
   ])
-  const answeredBy = Object.fromEntries((answers ?? []).map((a) => [a.id as string, a.responded_by as string]))
+  const answeredBy = Object.fromEntries((answers ?? []).map((a) => [a.id, a.responded_by]))
 
   return (
     <div className="space-y-6">

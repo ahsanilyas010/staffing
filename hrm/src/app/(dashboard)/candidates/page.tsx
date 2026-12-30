@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { fetchAllRows } from '@/lib/supabase/fetchAll'
 import Link from 'next/link'
 import LoadError from '@/components/LoadError'
 import { formatDate, scoreColor, initials, cn } from '@/lib/utils'
@@ -22,23 +23,27 @@ export default async function CandidatesPage({
   const q     = searchParams.q?.trim() || ''
   const stage = searchParams.stage || ''
 
-  let query = supabase
-    .from('candidates')
-    .select('*, stage:pipeline_stages(id,name,color,stage_type)')
-    .order('created_at', { ascending: false })
+  const candidatesPage = (from: number, to: number) => {
+    let query = supabase
+      .from('candidates')
+      .select('*, stage:pipeline_stages(id,name,color,stage_type)')
+      .order('created_at', { ascending: false })
+      .order('id')
 
-  if (q) {
-    const v = orLikeValue(q)
-    query = query.or(
-      `first_name.ilike.${v},last_name.ilike.${v},email.ilike.${v},preferred_role.ilike.${v}`
-    )
-  }
-  if (stage) {
-    query = query.eq('stage_id', stage)
+    if (q) {
+      const v = orLikeValue(q)
+      query = query.or(
+        `first_name.ilike.${v},last_name.ilike.${v},email.ilike.${v},preferred_role.ilike.${v}`
+      )
+    }
+    if (stage) {
+      query = query.eq('stage_id', stage)
+    }
+    return query.range(from, to)
   }
 
   const [{ data: candidates, error }, { data: stages }] = await Promise.all([
-    query,
+    fetchAllRows<Candidate>(candidatesPage),
     supabase.from('pipeline_stages').select('id,name').order('order_index'),
   ])
 

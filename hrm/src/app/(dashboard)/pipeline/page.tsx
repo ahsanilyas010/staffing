@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
+import { fetchAllRows } from '@/lib/supabase/fetchAll'
 import PipelineBoard from '@/components/PipelineBoard'
 import LoadError from '@/components/LoadError'
 import { orLikeValue } from '@/lib/filters'
@@ -15,17 +16,21 @@ export default async function PipelinePage({
   const supabase = createClient()
   const q = searchParams.q?.trim() || ''
 
-  let candidatesQuery = supabase
-    .from('candidates')
-    .select('*, stage:pipeline_stages(*), assignee:hr_users(id,full_name,email)')
-    .order('last_activity_at', { ascending: false })
+  const candidatesPage = (from: number, to: number) => {
+    let query = supabase
+      .from('candidates')
+      .select('*, stage:pipeline_stages(*), assignee:hr_users(id,full_name,email)')
+      .order('last_activity_at', { ascending: false })
+      .order('id')
 
-  if (q) {
-    const v = orLikeValue(q)
-    // One box covers name, email, and role (partial match either way)
-    candidatesQuery = candidatesQuery.or(
-      `first_name.ilike.${v},last_name.ilike.${v},email.ilike.${v},preferred_role.ilike.${v}`
-    )
+    if (q) {
+      const v = orLikeValue(q)
+      // One box covers name, email, and role (partial match either way)
+      query = query.or(
+        `first_name.ilike.${v},last_name.ilike.${v},email.ilike.${v},preferred_role.ilike.${v}`
+      )
+    }
+    return query.range(from, to)
   }
 
   const [{ data: stages, error: stagesError }, { data: candidates, error: candidatesError }] = await Promise.all([
@@ -33,7 +38,7 @@ export default async function PipelinePage({
       .from('pipeline_stages')
       .select('*')
       .order('order_index'),
-    candidatesQuery,
+    fetchAllRows<Candidate>(candidatesPage),
   ])
 
   // The board leaves these two columns out, so say how many people are in them.
@@ -71,7 +76,7 @@ export default async function PipelinePage({
       {(stagesError || candidatesError) && <LoadError what="the pipeline" />}
       <PipelineBoard
         stages={(stages ?? []) as PipelineStage[]}
-        candidates={(candidates ?? []) as Candidate[]}
+        candidates={candidates ?? []}
       />
     </div>
   )
