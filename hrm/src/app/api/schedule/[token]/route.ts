@@ -51,7 +51,8 @@ function describe(booking: InterviewBooking, nowMs: number) {
   }
 }
 
-export async function GET(_request: NextRequest, { params }: { params: { token: string } }) {
+export async function GET(_request: NextRequest, props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   const supabase = createServiceClient()
   const booking = await loadBookingByToken(supabase, params.token)
   if (!booking) return NextResponse.json(NOT_FOUND, { status: 404 })
@@ -73,7 +74,8 @@ export async function GET(_request: NextRequest, { params }: { params: { token: 
   })
 }
 
-export async function POST(request: NextRequest, { params }: { params: { token: string } }) {
+export async function POST(request: NextRequest, props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   const parsed = ActionSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
 

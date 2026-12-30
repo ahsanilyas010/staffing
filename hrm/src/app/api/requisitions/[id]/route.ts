@@ -4,7 +4,8 @@ import { isRequisitionStatusHrCanSet, isUuid } from '@/lib/clients'
 
 // HR puts a requisition on hold, cancels it or reopens it. 'filled' is set by
 // place_candidate() when the headcount is reached, never from here.
-export async function PATCH(request: NextRequest, { params }: { params: { id: string } }) {
+export async function PATCH(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const access = await requireHrAccess('write')
   if (!access.ok) return access.response
   const { supabase } = access

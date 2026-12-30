@@ -36,7 +36,7 @@ describe('HR routes', () => {
   it('refuses people without write access', async () => {
     mocks.access.mockResolvedValue({ ok: false, response: NextResponse.json({}, { status: 403 }) })
     expect((await startCall(post('/api/calls', body))).status).toBe(403)
-    expect((await checkResult(post(`/api/calls/${ID}/sync`, {}), { params: { id: ID } })).status).toBe(403)
+    expect((await checkResult(post(`/api/calls/${ID}/sync`, {}), { params: Promise.resolve({ id: ID }) })).status).toBe(403)
     expect(mocks.access).toHaveBeenCalledWith('write')
     expect(mocks.start).not.toHaveBeenCalled()
     expect(mocks.sync).not.toHaveBeenCalled()
@@ -44,7 +44,7 @@ describe('HR routes', () => {
 
   it('refuses a made-up role or id', async () => {
     expect((await startCall(post('/api/calls', { ...body, roleTrack: 'ceo' }))).status).toBe(400)
-    expect((await checkResult(post('/api/calls/x/sync', {}), { params: { id: 'x' } })).status).toBe(404)
+    expect((await checkResult(post('/api/calls/x/sync', {}), { params: Promise.resolve({ id: 'x' }) })).status).toBe(404)
   })
 })
 

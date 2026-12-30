@@ -3,10 +3,8 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { loadScreeningSessionByToken } from '@/lib/screening/screenTokenAuth'
 import { CONSENT_VERSION } from '@/lib/screening/voiceQuestions'
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: { token: string } }
-) {
+export async function POST(request: NextRequest, props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   const body = await request.json().catch(() => null)
   if (body?.accepted !== true) {
     return NextResponse.json({ error: 'Consent must be accepted before starting.' }, { status: 400 })

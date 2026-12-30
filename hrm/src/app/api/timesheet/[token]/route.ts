@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { logActivity } from '@/lib/activity'
 
-export async function GET(request: NextRequest, { params }: { params: { token: string } }) {
+export async function GET(request: NextRequest, props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   const supabase = createServiceClient()
 
   const { data: timesheet } = await supabase
@@ -16,7 +17,8 @@ export async function GET(request: NextRequest, { params }: { params: { token: s
   return NextResponse.json({ timesheet })
 }
 
-export async function POST(request: NextRequest, { params }: { params: { token: string } }) {
+export async function POST(request: NextRequest, props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   const { hours } = await request.json()
   const supabase = createServiceClient()
 

@@ -9,7 +9,7 @@
 A monorepo for Assorted Staffing containing:
 
 1. **Public staffing website** — `index.html` at repo root, deployed to `staffing.assorted.group` on Vercel
-2. **Recruitment HRM + Hiring Automation platform** — `hrm/` subdirectory, deployed to `hrm.assorted.group` on Vercel (Next.js 14 App Router). This is now a full hiring automation system: AI voice screening, self-scheduling, offers/e-sign onboarding, and staff augmentation (client portal, bench search, placements, timesheets) — not just a pipeline tracker.
+2. **Recruitment HRM + Hiring Automation platform** — `hrm/` subdirectory, deployed to `hrm.assorted.group` on Vercel (Next.js 16 App Router). This is now a full hiring automation system: AI voice screening, self-scheduling, offers/e-sign onboarding, and staff augmentation (client portal, bench search, placements, timesheets) — not just a pipeline tracker.
 
 GitHub repo: `ahsanilyas010/staffing`
 Mirror HRM repo: `ahsanilyas010/hrmsystems` (identical to `hrm/` — kept in sync)
@@ -24,7 +24,7 @@ Full spec: `hrm/HIRING_MODULE_SPEC.md` (all 6 phases implemented as of this writ
 |---|---|
 | Database + Auth | Supabase (project ID: `wqgjzeussogxoetispzq`), pgvector enabled |
 | File storage | Supabase Storage — `cvs`, `offers`, `onboarding` (all private except CV upload path) |
-| HRM frontend | Next.js 14, App Router, Tailwind CSS, shadcn/ui |
+| HRM frontend | Next.js 16, App Router, Tailwind CSS, shadcn/ui |
 | Auth method | **Supabase Auth only** — `signInWithPassword`, SSR with `@supabase/ssr`. Two separate auth flows: HR (`/login` → `hr_users`) and client portal (`/client/login` → `client_users`) |
 | Voice | Vapi.ai (multilingual EN/UR screening calls) |
 | Messaging | Twilio (SMS + WhatsApp, WhatsApp falls back to SMS pre-Meta-verification) |
@@ -77,7 +77,7 @@ staffing/
     │   │   ├── pdf/offerLetter.tsx     ← offer PDF generator
     │   │   ├── activity.ts             ← logActivity() helper, writes to activity_log
     │   │   └── supabase/{client,server,service}.ts
-    │   └── middleware.ts               ← auth guard, differentiates HR vs client vs public routes
+    │   └── proxy.ts                    ← auth guard, differentiates HR vs client vs public routes
     └── supabase/
         ├── MIGRATIONS.md                       ← which files are applied to production, and the
         │                                           rules for applying the rest. Read this first.
@@ -205,7 +205,7 @@ Two separate auth flows, same Supabase Auth backend:
 - **HR**: `/login` → checked against `hr_users` → dashboard routes under `(dashboard)`
 - **Client**: `/client/login` → checked against `client_users` → `/client/[slug]` portal
 
-`hrm/src/middleware.ts` differentiates public routes (apply, schedule, checkin, offer, onboard, timesheet, webhooks — all token- or service-role-gated at the route level, not session-gated) from HR-auth routes and client-auth routes.
+`hrm/src/proxy.ts` differentiates public routes (apply, schedule, checkin, offer, onboard, timesheet, webhooks — all token- or service-role-gated at the route level, not session-gated) from HR-auth routes and client-auth routes.
 
 `@supabase/ssr` requires explicit `CookieOptions` typing on every server/service client — without it TypeScript throws `Parameter 'cookiesToSet' implicitly has an 'any' type`. This pattern is repeated in every route handler that needs a session-aware Supabase client.
 

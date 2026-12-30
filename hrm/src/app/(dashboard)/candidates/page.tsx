@@ -10,11 +10,12 @@ import type { Candidate, HrUserRole } from '@/lib/supabase/types'
 
 export const revalidate = 0
 
-export default async function CandidatesPage({
-  searchParams,
-}: {
-  searchParams: { q?: string; stage?: string }
-}) {
+export default async function CandidatesPage(
+  props: {
+    searchParams: Promise<{ q?: string; stage?: string }>
+  }
+) {
+  const searchParams = await props.searchParams
   const supabase = createClient()
   // Starts now and runs beside the queries below.
   const canEdit = supabase

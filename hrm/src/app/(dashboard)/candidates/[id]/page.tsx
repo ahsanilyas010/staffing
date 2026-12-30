@@ -9,7 +9,8 @@ import { isMissingTable } from '@/lib/supabase/missingTable'
 
 export const revalidate = 0
 
-export default async function CandidatePage({ params }: { params: { id: string } }) {
+export default async function CandidatePage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const supabase = createClient()
   const {
     data: { user },

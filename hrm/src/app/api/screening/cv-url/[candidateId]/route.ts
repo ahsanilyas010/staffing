@@ -3,10 +3,8 @@ import { requireHrAccess } from '@/lib/auth/guards'
 import { CV_BUCKET } from '@/lib/cv'
 import { isSafeCvStoragePath } from '@/lib/screening/textUtils'
 
-export async function GET(
-  _request: NextRequest,
-  { params }: { params: { candidateId: string } }
-) {
+export async function GET(_request: NextRequest, props: { params: Promise<{ candidateId: string }> }) {
+  const params = await props.params
   const auth = await requireHrAccess('read')
   if (!auth.ok) return auth.response
 

@@ -8,11 +8,12 @@ import type { Candidate, PipelineStage } from '@/lib/supabase/types'
 
 export const revalidate = 0
 
-export default async function PipelinePage({
-  searchParams,
-}: {
-  searchParams: { q?: string }
-}) {
+export default async function PipelinePage(
+  props: {
+    searchParams: Promise<{ q?: string }>
+  }
+) {
+  const searchParams = await props.searchParams
   const supabase = createClient()
   const q = searchParams.q?.trim() || ''
 

@@ -5,7 +5,8 @@ import { renderOfferLetterPdf } from '@/lib/pdf/offerLetter'
 import { logActivity } from '@/lib/activity'
 import { appBaseUrl } from '@/lib/appUrl'
 
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const access = await requireHrAccess('write')
   if (!access.ok) return access.response
   const { supabase, user } = access

@@ -58,11 +58,11 @@ function setup(booking: Record<string, unknown> | null, slots = [slot(SLOT_A, 24
   return db
 }
 
-const open = (token = TOKEN) => GET(new NextRequest('https://x.test/'), { params: { token } })
+const open = (token = TOKEN) => GET(new NextRequest('https://x.test/'), { params: Promise.resolve({ token }) })
 const act = (body: unknown) =>
-  POST(new NextRequest('https://x.test/', { method: 'POST', body: JSON.stringify(body) }), { params: { token: TOKEN } })
+  POST(new NextRequest('https://x.test/', { method: 'POST', body: JSON.stringify(body) }), { params: Promise.resolve({ token: TOKEN }) })
 const patch = (status: string) =>
-  PATCH(new NextRequest('https://x.test/', { method: 'PATCH', body: JSON.stringify({ status }) }), { params: { id: 'b1' } })
+  PATCH(new NextRequest('https://x.test/', { method: 'PATCH', body: JSON.stringify({ status }) }), { params: Promise.resolve({ id: 'b1' }) })
 
 beforeEach(() => {
   state.send.mockReset()
@@ -170,7 +170,7 @@ describe('HR', () => {
 
   it('can remove a time whose only booking was cancelled', async () => {
     const db = setup({ status: 'cancelled', slot_id: SLOT_A })
-    const res = await DELETE(new NextRequest('https://x.test/'), { params: { id: SLOT_A } })
+    const res = await DELETE(new NextRequest('https://x.test/'), { params: Promise.resolve({ id: SLOT_A }) })
     expect(res.status).toBe(200)
     expect(db.rows('interview_bookings')[0].slot_id).toBeNull()
     expect(db.rows('interview_slots').map((s) => s.id)).toEqual([SLOT_B])

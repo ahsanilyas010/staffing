@@ -1,6 +1,7 @@
 import OfferResponse from '@/components/OfferResponse'
 
-export default function OfferPage({ params }: { params: { token: string } }) {
+export default async function OfferPage(props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   return (
     <div className="min-h-screen bg-slate-50 py-12 px-4">
       <div className="max-w-xl mx-auto">

@@ -4,10 +4,8 @@ import { SCREENING_AUDIO_BUCKET } from '@/lib/screening/audioSniff'
 import { createServiceClient } from '@/lib/supabase/service'
 import { isUuid } from '@/lib/uploads'
 
-export async function GET(
-  _request: NextRequest,
-  { params }: { params: { answerId: string } }
-) {
+export async function GET(_request: NextRequest, props: { params: Promise<{ answerId: string }> }) {
+  const params = await props.params
   const auth = await requireHrAccess('read')
   if (!auth.ok) return auth.response
 

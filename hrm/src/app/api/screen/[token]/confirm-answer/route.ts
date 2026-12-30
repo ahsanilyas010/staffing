@@ -25,10 +25,8 @@ const ConfirmAnswerSchema = z.object({
     .optional(),
 })
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: { token: string } }
-) {
+export async function POST(request: NextRequest, props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   let body: z.infer<typeof ConfirmAnswerSchema>
   try {
     body = ConfirmAnswerSchema.parse(await request.json())

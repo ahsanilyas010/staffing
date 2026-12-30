@@ -6,10 +6,8 @@ import { runVoiceSessionEvaluation } from '@/lib/screening/voiceSessionServer'
 
 export const maxDuration = 300
 
-export async function POST(
-  _request: NextRequest,
-  { params }: { params: { token: string } }
-) {
+export async function POST(_request: NextRequest, props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   const supabase = createServiceClient()
   const loaded = await loadScreeningSessionByToken(supabase, params.token, {
     requireConsent: true,

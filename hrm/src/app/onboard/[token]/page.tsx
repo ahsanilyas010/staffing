@@ -1,6 +1,7 @@
 import OnboardingChecklist from '@/components/OnboardingChecklist'
 
-export default function OnboardPage({ params }: { params: { token: string } }) {
+export default async function OnboardPage(props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   return (
     <div className="min-h-screen bg-slate-50 py-12 px-4">
       <div className="max-w-lg mx-auto">

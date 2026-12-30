@@ -7,7 +7,8 @@ import { isUuid } from '@/lib/uploads'
 
 export const maxDuration = 300
 
-export async function POST(_request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(_request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const auth = await requireHrAccess('write')
   if (!auth.ok) return auth.response
   if (!isUuid(params.id)) return NextResponse.json({ error: 'Call not found' }, { status: 404 })
