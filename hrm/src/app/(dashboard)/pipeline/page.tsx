@@ -36,7 +36,9 @@ export default async function PipelinePage({
   ])
 
   return (
-    <div className="space-y-6">
+    // Fills the window below the layout's padding (p-6 / lg:p-8), so the page
+    // itself does not scroll and each stage column scrolls on its own.
+    <div className="flex flex-col gap-6 min-h-[28rem] h-[calc(100vh-3rem)] lg:h-[calc(100vh-4rem)]">
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Pipeline</h1>

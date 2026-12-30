@@ -44,7 +44,7 @@ export default function Sidebar({
   }
 
   return (
-    <aside className="w-60 shrink-0 flex flex-col bg-white border-r border-slate-200 min-h-screen">
+    <aside className="sticky top-0 h-screen w-60 shrink-0 flex flex-col bg-white border-r border-slate-200">
       {/* Logo */}
       <div className="px-5 py-5 border-b border-slate-100">
         <span className="font-bold text-brand-600 text-lg tracking-tight">Assorted Staffing</span>
@@ -52,7 +52,7 @@ export default function Sidebar({
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 px-3 py-4 space-y-0.5">
+      <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-4 space-y-0.5">
         {nav.map(({ href, label, icon: Icon }) => (
           <Link
             key={href}
