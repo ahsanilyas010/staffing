@@ -31,6 +31,7 @@ import {
   EVENT_TYPE_LABELS,
   type MonthlyUsageSummary,
 } from '@/lib/metering/usageLedger'
+import { RETENTION_DAYS_DEFAULT, RETENTION_DAYS_MIN } from '@/lib/screening/voiceQuestions'
 import { cn, formatRelative } from '@/lib/utils'
 
 export interface OutreachTaskItem {
@@ -194,6 +195,17 @@ export default function OutreachDashboard({
   }
 
   async function saveChannelSettings() {
+    const { retentionDays } = channelDraft
+    if (
+      !Number.isInteger(retentionDays) ||
+      retentionDays < RETENTION_DAYS_MIN ||
+      retentionDays > RETENTION_DAYS_DEFAULT
+    ) {
+      setChannelsMsg(
+        `Keep voice recordings for ${RETENTION_DAYS_MIN} to ${RETENTION_DAYS_DEFAULT} days.`
+      )
+      return
+    }
     setSavingChannels(true)
     setChannelsMsg(null)
     try {
@@ -569,6 +581,29 @@ export default function OutreachDashboard({
                 }
                 className="input"
               />
+            </div>
+            <div className="sm:col-span-4">
+              <label className="label" htmlFor="retention-days">
+                Keep Voice Recordings (days)
+              </label>
+              <input
+                id="retention-days"
+                type="number"
+                min={RETENTION_DAYS_MIN}
+                max={RETENTION_DAYS_DEFAULT}
+                disabled={!isAdmin}
+                value={channelDraft.retentionDays || ''}
+                onChange={(e) =>
+                  setChannelDraft((p) => ({ ...p, retentionDays: Number(e.target.value) }))
+                }
+                className="input sm:w-40"
+              />
+              <p className="text-xs text-slate-400 mt-1">
+                From {RETENTION_DAYS_MIN} to {RETENTION_DAYS_DEFAULT} days. {RETENTION_DAYS_DEFAULT} is the most
+                candidates are promised.
+                Older recordings of people who were not hired or placed are deleted every day and
+                cannot be brought back.
+              </p>
             </div>
           </div>
 

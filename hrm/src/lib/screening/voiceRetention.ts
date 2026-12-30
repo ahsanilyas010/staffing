@@ -1,7 +1,8 @@
 // Audio retention and deletion for the private `screening-audio` bucket.
 //
 // Deletes recordings for:
-//   1. Non-hired / non-placed candidates whose session is older than `retentionDays` (default 180).
+//   1. Non-hired / non-placed candidates whose session is older than the
+//      company's `retentionDays` setting (30 to 180).
 //   2. Expired or withdrawn sessions older than 30 days.
 //   3. Orphaned `sessions/<sessionId>/*` storage folders whose session row was removed
 //      (for example when a candidate record was deleted via cascade).
@@ -13,9 +14,10 @@
 // are queried — on ANY lookup failure, cleanup aborts without deleting a single file.
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { ASSORTED_COMPANY_ID, RetentionDaysSchema } from '@/lib/company/defaultCompany'
 import { isUuid } from '@/lib/uploads'
 import { SCREENING_AUDIO_BUCKET } from './audioSniff'
-import { RETENTION_DAYS_DEFAULT } from './voiceQuestions'
+import { RETENTION_DAYS_DEFAULT, RETENTION_DAYS_MIN } from './voiceQuestions'
 
 const PROTECTED_STAGE_TYPES = new Set(['hired', 'placed'])
 const DAY_MS = 86_400_000
@@ -31,17 +33,35 @@ const IN_QUERY_CHUNK_SIZE = 100
 // first, so a backlog clears over the following days.
 const MAX_SESSIONS_PER_RUN = 500
 
-export function getVoiceRetentionDays(): number {
-  const raw = Number(process.env.VOICE_RETENTION_DAYS)
-  if (Number.isFinite(raw) && raw >= 7 && raw <= 3650) {
-    return Math.floor(raw)
-  }
-  return RETENTION_DAYS_DEFAULT
+/**
+ * The company's retention setting, from RETENTION_DAYS_MIN up to
+ * RETENTION_DAYS_DEFAULT, the longest period the consent text promises.
+ *
+ * Reads the row itself instead of using loadCompanyConfig, which falls back to
+ * defaults on an error: deleted recordings cannot be brought back, so an
+ * unknown setting must stop the cleanup.
+ */
+async function loadRetentionDays(
+  serviceSupabase: SupabaseClient
+): Promise<{ days: number; error: null } | { days: null; error: string }> {
+  const { data, error } = await serviceSupabase
+    .from('companies')
+    .select('channel_settings')
+    .eq('id', ASSORTED_COMPANY_ID)
+    .maybeSingle()
+  if (error || !data) return { days: null, error: error?.message ?? 'company not found' }
+
+  const settings = data.channel_settings as { retentionDays?: unknown } | null
+  const parsed = RetentionDaysSchema.safeParse(settings?.retentionDays)
+  if (!parsed.success) return { days: null, error: 'retentionDays is not a number from 7 to 3650' }
+  const days = Math.max(RETENTION_DAYS_MIN, Math.min(parsed.data, RETENTION_DAYS_DEFAULT))
+  return { days, error: null }
 }
 
 export interface PurgeVoiceRecordingsResult {
   dryRun: boolean
-  retentionDays: number
+  /** Null when the company setting could not be read, so nothing was deleted. */
+  retentionDays: number | null
   sessionsMatched: number
   /** Sessions that are due but left for the next run. */
   sessionsRemaining: number
@@ -234,19 +254,30 @@ export async function purgeExpiredVoiceRecordings(
   serviceSupabase: SupabaseClient,
   opts: { retentionDays?: number; dryRun?: boolean; nowMs?: number } = {}
 ): Promise<PurgeVoiceRecordingsResult> {
-  const retentionDays = opts.retentionDays ?? getVoiceRetentionDays()
   const dryRun = opts.dryRun ?? false
   const nowMs = opts.nowMs ?? Date.now()
 
   const result: PurgeVoiceRecordingsResult = {
     dryRun,
-    retentionDays,
+    retentionDays: opts.retentionDays ?? null,
     sessionsMatched: 0,
     sessionsRemaining: 0,
     filesDeleted: 0,
     orphanedFilesDeleted: 0,
     unconfirmedFilesDeleted: 0,
     errors: [],
+  }
+
+  let retentionDays = opts.retentionDays
+  if (retentionDays === undefined) {
+    const setting = await loadRetentionDays(serviceSupabase)
+    if (setting.error !== null) {
+      console.error('[voice-retention] Nothing deleted: retention setting unknown', setting.error)
+      result.errors.push(`Nothing deleted: could not read the retention setting (${setting.error})`)
+      return result
+    }
+    retentionDays = setting.days
+    result.retentionDays = retentionDays
   }
 
   // 1. Sessions past their retention period

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createFakeSupabase } from '@/lib/__tests__/fakeSupabase'
+import { ASSORTED_COMPANY_ID } from '@/lib/company/defaultCompany'
 import { purgeExpiredVoiceRecordings, withdrawVoiceSession } from '../voiceRetention'
 
 const NOW = Date.parse('2026-12-18T12:00:00.000Z')
@@ -115,7 +116,7 @@ describe('purgeExpiredVoiceRecordings', () => {
       tables: { screening_sessions: [session(EXPIRED, OLD)] },
       files: { [`sessions/${EXPIRED}/intro.webm`]: { created_at: OLD } },
     })
-    const res = await purgeExpiredVoiceRecordings(db.client, { dryRun: true, nowMs: NOW })
+    const res = await purgeExpiredVoiceRecordings(db.client, { dryRun: true, retentionDays: 180, nowMs: NOW })
     expect(res.filesDeleted).toBe(1)
     expect(db.filePaths()).toHaveLength(1)
     expect(db.rows('screening_sessions')[0].audio_purged_at).toBeNull()
@@ -135,7 +136,7 @@ describe('purgeExpiredVoiceRecordings', () => {
           ? { message: 'connection reset' }
           : null,
     })
-    const res = await purgeExpiredVoiceRecordings(db.client, { nowMs: NOW })
+    const res = await purgeExpiredVoiceRecordings(db.client, { retentionDays: 180, nowMs: NOW })
     expect(db.filePaths()).toHaveLength(2)
     expect(res.errors[0]).toMatch(/Aborting orphan & unconfirmed cleanup/)
   })
@@ -146,8 +147,53 @@ describe('purgeExpiredVoiceRecordings', () => {
       failOn: (table, op) =>
         table === 'screening_sessions' && op === 'update' ? { message: 'timeout' } : null,
     })
-    const res = await purgeExpiredVoiceRecordings(db.client, { nowMs: NOW })
+    const res = await purgeExpiredVoiceRecordings(db.client, { retentionDays: 180, nowMs: NOW })
     expect(res.errors).toEqual([`Could not mark session ${EXPIRED} as purged: timeout`])
+  })
+})
+
+describe('the company retention setting', () => {
+  const AGE_100_DAYS = new Date(NOW - 100 * 86_400_000).toISOString()
+
+  function setup(companies: Record<string, unknown>[], failCompanies = false) {
+    return createFakeSupabase({
+      tables: { companies, screening_sessions: [session(EXPIRED, AGE_100_DAYS)] },
+      files: {
+        [`sessions/${EXPIRED}/intro.webm`]: { created_at: AGE_100_DAYS },
+        [`sessions/${ORPHAN}/intro.webm`]: { created_at: OLD },
+      },
+      failOn: (table) => (failCompanies && table === 'companies' ? { message: 'timeout' } : null),
+    })
+  }
+  const company = (retentionDays: unknown) => ({
+    id: ASSORTED_COMPANY_ID,
+    channel_settings: { retentionDays },
+  })
+
+  it.each([
+    [90, 90, 1],
+    // Links last 30 days, so a shorter setting is not followed.
+    [7, 30, 1],
+    [180, 180, 0],
+    // The consent text promises 180 days, so a longer setting is not followed.
+    [365, 180, 0],
+    // Settings saved before the field existed.
+    [undefined, 180, 0],
+  ])('a setting of %s keeps recordings %i days', async (setting, days, matched) => {
+    const db = setup([company(setting)])
+    const res = await purgeExpiredVoiceRecordings(db.client, { nowMs: NOW })
+    expect(res).toMatchObject({ retentionDays: days, sessionsMatched: matched, errors: [] })
+  })
+
+  it.each([
+    ['the setting cannot be read', setup([company(90)], true)],
+    ['the company is missing', setup([])],
+    ['the setting is not valid', setup([company(0)])],
+  ])('deletes nothing when %s', async (_name, db) => {
+    const res = await purgeExpiredVoiceRecordings(db.client, { nowMs: NOW })
+    expect(db.filePaths()).toHaveLength(2)
+    expect(res.retentionDays).toBeNull()
+    expect(res.errors[0]).toMatch(/^Nothing deleted: could not read the retention setting/)
   })
 })
 
