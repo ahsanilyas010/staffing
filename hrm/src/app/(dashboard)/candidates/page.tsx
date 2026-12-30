@@ -3,7 +3,8 @@ import Link from 'next/link'
 import { formatDate, scoreColor, initials, cn } from '@/lib/utils'
 import { orLikeValue } from '@/lib/filters'
 import VoiceInviteButton from '@/components/VoiceInviteButton'
-import type { Candidate } from '@/lib/supabase/types'
+import { canWrite } from '@/lib/clientRequirements'
+import type { Candidate, HrUserRole } from '@/lib/supabase/types'
 
 export const revalidate = 0
 
@@ -13,6 +14,10 @@ export default async function CandidatesPage({
   searchParams: { q?: string; stage?: string }
 }) {
   const supabase = createClient()
+  // Starts now and runs beside the queries below.
+  const canEdit = supabase
+    .rpc('hr_role')
+    .then(({ data: role }) => canWrite((role as HrUserRole | null) ?? null))
   const q     = searchParams.q?.trim() || ''
   const stage = searchParams.stage || ''
 
@@ -36,6 +41,8 @@ export default async function CandidatesPage({
     supabase.from('pipeline_stages').select('id,name').order('order_index'),
   ])
 
+  const editable = await canEdit
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -44,7 +51,7 @@ export default async function CandidatesPage({
           <span className="text-slate-500 text-sm">
             {candidates?.length ?? 0} {q || stage ? 'matching' : 'total'}
           </span>
-          <Link href="/candidates/import" className="btn-ghost text-sm">Import CSV</Link>
+          {editable && <Link href="/candidates/import" className="btn-ghost text-sm">Import CSV</Link>}
         </div>
       </div>
 
@@ -79,7 +86,7 @@ export default async function CandidatesPage({
               <th className="text-left px-4 py-3 font-semibold text-slate-600">Score</th>
               <th className="text-left px-4 py-3 font-semibold text-slate-600">Country</th>
               <th className="text-left px-4 py-3 font-semibold text-slate-600">Applied</th>
-              <th className="text-right px-4 py-3 font-semibold text-slate-600">Voice Screen</th>
+              {editable && <th className="text-right px-4 py-3 font-semibold text-slate-600">Voice Screen</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -120,15 +127,17 @@ export default async function CandidatesPage({
                 </td>
                 <td className="px-4 py-3 text-slate-600">{c.country ?? '—'}</td>
                 <td className="px-4 py-3 text-slate-500">{formatDate(c.created_at)}</td>
-                <td className="px-4 py-3 text-right">
-                  <VoiceInviteButton
-                    candidateId={c.id}
-                    candidateName={`${c.first_name} ${c.last_name}`.trim()}
-                    candidateEmail={c.email}
-                    candidatePhone={c.phone}
-                    compact
-                  />
-                </td>
+                {editable && (
+                  <td className="px-4 py-3 text-right">
+                    <VoiceInviteButton
+                      candidateId={c.id}
+                      candidateName={`${c.first_name} ${c.last_name}`.trim()}
+                      candidateEmail={c.email}
+                      candidatePhone={c.phone}
+                      compact
+                    />
+                  </td>
+                )}
               </tr>
             ))}
             {(!candidates || candidates.length === 0) && (

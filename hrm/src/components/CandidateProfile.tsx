@@ -136,7 +136,7 @@ export default function CandidateProfile({
 
           {/* Actions */}
           <div className="flex flex-col gap-2 shrink-0 items-end">
-            {!optOut.optedOut && (
+            {canWrite && !optOut.optedOut && (
               <VoiceInviteButton
                 candidateId={candidate.id}
                 candidateName={`${candidate.first_name} ${candidate.last_name}`.trim()}
@@ -166,9 +166,10 @@ export default function CandidateProfile({
             <select
               value={candidate.stage_id ?? ''}
               onChange={e => changeStage(e.target.value)}
-              disabled={movingStage}
+              disabled={movingStage || !canWrite}
               className="input w-auto"
             >
+              {!candidate.stage_id && <option value="" disabled>No stage yet</option>}
               {stages.map(s => (
                 <option key={s.id} value={s.id}>{s.name}</option>
               ))}
@@ -246,7 +247,7 @@ export default function CandidateProfile({
       {/* Notes */}
       <div className="card p-5 space-y-4">
         <h2 className="font-semibold text-slate-900">Notes ({notes.length})</h2>
-        <div className="flex gap-2">
+        {canWrite && <div className="flex gap-2">
           <textarea
             value={noteText}
             onChange={e => setNoteText(e.target.value)}
@@ -262,7 +263,7 @@ export default function CandidateProfile({
             <Plus className="h-4 w-4" />
             Add
           </button>
-        </div>
+        </div>}
         <div className="space-y-3">
           {notes.map(note => (
             <div key={note.id} className="border-l-2 border-brand-200 pl-3 py-0.5">
