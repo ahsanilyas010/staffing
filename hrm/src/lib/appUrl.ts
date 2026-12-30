@@ -23,3 +23,7 @@ export function appBaseUrl(): string {
 export function appUrl(path: string): string {
   return `${appBaseUrl()}${path.startsWith('/') ? path : `/${path}`}`
 }
+
+// The form where anyone can send their CV, whatever the role. It is on the
+// company website, not in this app: this app only has a form per job.
+export const GENERAL_APPLY_URL = 'https://staffing.assorted.group/#apply'
