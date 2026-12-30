@@ -1,5 +1,5 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Mic2, Star, Clock } from 'lucide-react'
@@ -13,8 +13,11 @@ interface Props {
   candidates: Candidate[]
 }
 
-export default function PipelineBoard({ stages, candidates }: Props) {
+export default function PipelineBoard({ stages, candidates: init }: Props) {
   const router = useRouter()
+  const [candidates, setCandidates] = useState(init)
+  // router.refresh() sends new props but keeps this state, so copy them over.
+  useEffect(() => setCandidates(init), [init])
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver]         = useState<string | null>(null)
 
@@ -25,10 +28,17 @@ export default function PipelineBoard({ stages, candidates }: Props) {
   const visibleStages = stages.filter(s => !['hired', 'rejected'].includes(s.stage_type))
 
   async function handleDrop(stageId: string) {
-    if (!dragging || dragging === stageId) return
     setOver(null)
-    const result = await moveCandidateStage(createClient(), dragging, stageId)
+    const card = candidates.find(c => c.id === dragging)
+    if (!card || card.stage_id === stageId) return
+
+    // Show the card in its new column right away; put it back if saving fails.
+    const place = (to: string | null) =>
+      setCandidates(list => list.map(c => (c.id === card.id ? { ...c, stage_id: to } : c)))
+    place(stageId)
+    const result = await moveCandidateStage(createClient(), card.id, stageId)
     if (!result.ok) {
+      place(card.stage_id)
       alert(`Could not move this candidate. ${result.message}`)
     }
     router.refresh()
