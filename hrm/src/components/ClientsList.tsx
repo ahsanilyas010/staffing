@@ -4,14 +4,14 @@ import { Fragment, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 
-interface Client {
+export interface Client {
   id: string
   name: string
   payroll_model: string
   contacts: { name?: string; email?: string; phone?: string }[] | null
 }
 
-interface ClientLogin {
+export interface ClientLogin {
   id: string
   client_id: string
   email: string
