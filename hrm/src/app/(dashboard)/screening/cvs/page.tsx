@@ -3,6 +3,7 @@ import { getCvEvaluatorConfig } from '@/lib/providers/cvEvaluator'
 import { isOptedOutContact, loadOptedOutContacts } from '@/lib/outreach/optOut'
 import { CV_CRITERIA_VERSION } from '@/lib/screening/rubrics'
 import type { CvEvaluationRow, ScreeningCandidateRow } from '@/lib/screening/types'
+import LoadError from '@/components/LoadError'
 import CvRankingBoard from '@/components/CvRankingBoard'
 
 export const revalidate = 0
@@ -17,7 +18,7 @@ export default async function CvRankingPage() {
   // Query only 001–007 columns so Step 3 works cleanly before 009 is applied
   const [
     { data: hrUser },
-    { data: candidates },
+    { data: candidates, error: candidatesError },
     { data: evaluations, error: evalError },
     optedOut,
   ] = await Promise.all([
@@ -41,6 +42,16 @@ export default async function CvRankingPage() {
   const tableMissing = Boolean(
     evalError && (evalError.code === '42P01' || evalError.code === 'PGRST205')
   )
+  // Without the scores everyone would look unscored, and HR might pay to score them again.
+  if (candidatesError || (evalError && !tableMissing)) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-2xl font-bold text-slate-900">CV Ranking</h1>
+        <LoadError what="the CV ranking" />
+      </div>
+    )
+  }
+
   const canWrite = ['admin', 'recruiter', 'hiring_manager'].includes(hrUser?.role ?? '')
   const evaluatorConfig = getCvEvaluatorConfig()
 

@@ -3,7 +3,9 @@ import Link from 'next/link'
 import { formatDate, scoreColor, initials, cn } from '@/lib/utils'
 import { orLikeValue } from '@/lib/filters'
 import VoiceInviteButton from '@/components/VoiceInviteButton'
-import type { Candidate } from '@/lib/supabase/types'
+import LoadError from '@/components/LoadError'
+import { canWrite } from '@/lib/clientRequirements'
+import type { Candidate, HrUserRole } from '@/lib/supabase/types'
 
 export const revalidate = 0
 
@@ -31,10 +33,12 @@ export default async function CandidatesPage({
     query = query.eq('stage_id', stage)
   }
 
-  const [{ data: candidates }, { data: stages }] = await Promise.all([
+  const [{ data: candidates, error }, { data: stages }, { data: role }] = await Promise.all([
     query,
     supabase.from('pipeline_stages').select('id,name').order('order_index'),
+    supabase.rpc('hr_role'),
   ])
+  const editable = canWrite((role as HrUserRole | null) ?? null)
 
   return (
     <div className="space-y-6">
@@ -44,7 +48,7 @@ export default async function CandidatesPage({
           <span className="text-slate-500 text-sm">
             {candidates?.length ?? 0} {q || stage ? 'matching' : 'total'}
           </span>
-          <Link href="/candidates/import" className="btn-ghost text-sm">Import CSV</Link>
+          {editable && <Link href="/candidates/import" className="btn-ghost text-sm">Import CSV</Link>}
         </div>
       </div>
 
@@ -68,8 +72,10 @@ export default async function CandidatesPage({
         )}
       </form>
 
+      {error && <LoadError what="the candidates" />}
+
       {/* Table */}
-      <div className="card overflow-hidden">
+      <div className="card overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="border-b border-slate-100 bg-slate-50">
             <tr>
@@ -79,7 +85,7 @@ export default async function CandidatesPage({
               <th className="text-left px-4 py-3 font-semibold text-slate-600">Score</th>
               <th className="text-left px-4 py-3 font-semibold text-slate-600">Country</th>
               <th className="text-left px-4 py-3 font-semibold text-slate-600">Applied</th>
-              <th className="text-right px-4 py-3 font-semibold text-slate-600">Voice Screen</th>
+              {editable && <th className="text-right px-4 py-3 font-semibold text-slate-600">Voice Screen</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -120,18 +126,20 @@ export default async function CandidatesPage({
                 </td>
                 <td className="px-4 py-3 text-slate-600">{c.country ?? '—'}</td>
                 <td className="px-4 py-3 text-slate-500">{formatDate(c.created_at)}</td>
-                <td className="px-4 py-3 text-right">
-                  <VoiceInviteButton
-                    candidateId={c.id}
-                    candidateName={`${c.first_name} ${c.last_name}`.trim()}
-                    candidateEmail={c.email}
-                    candidatePhone={c.phone}
-                    compact
-                  />
-                </td>
+                {editable && (
+                  <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <VoiceInviteButton
+                      candidateId={c.id}
+                      candidateName={`${c.first_name} ${c.last_name}`.trim()}
+                      candidateEmail={c.email}
+                      candidatePhone={c.phone}
+                      compact
+                    />
+                  </td>
+                )}
               </tr>
             ))}
-            {(!candidates || candidates.length === 0) && (
+            {!error && (!candidates || candidates.length === 0) && (
               <tr>
                 <td colSpan={7} className="px-4 py-12 text-center text-slate-400">
                   No candidates found
