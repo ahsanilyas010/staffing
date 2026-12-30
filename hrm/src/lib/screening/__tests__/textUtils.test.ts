@@ -4,6 +4,7 @@ import {
   csvEscapeCell,
   findDuplicateCandidates,
   isSafeCvStoragePath,
+  safeExternalHttpUrl,
   stripCvPii,
   verifyEvidenceQuote,
 } from '@/lib/screening/textUtils'
@@ -142,5 +143,24 @@ describe('isSafeCvStoragePath', () => {
     expect(isSafeCvStoragePath('/abs/path.pdf')).toBe(false)
     expect(isSafeCvStoragePath('malware.exe')).toBe(false)
     expect(isSafeCvStoragePath(null)).toBe(false)
+  })
+})
+
+describe('safeExternalHttpUrl', () => {
+  it('adds https:// when the candidate left it out', () => {
+    expect(safeExternalHttpUrl('www.linkedin.com/in/test-person')).toBe('https://www.linkedin.com/in/test-person')
+    expect(safeExternalHttpUrl(' linkedin.com/in/test-person ')).toBe('https://linkedin.com/in/test-person')
+  })
+
+  it('finds the address inside a pasted sentence', () => {
+    expect(safeExternalHttpUrl('Check out this profile https://www.linkedin.com/in/test-person')).toBe(
+      'https://www.linkedin.com/in/test-person'
+    )
+  })
+
+  it('never returns anything but http(s)', () => {
+    for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'my profile', 'test-person', '', null, undefined]) {
+      expect(safeExternalHttpUrl(bad)).toBe('#')
+    }
   })
 })
