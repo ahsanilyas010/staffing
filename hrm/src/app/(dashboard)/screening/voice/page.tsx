@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getVoiceEvaluatorConfig } from '@/lib/providers/voiceEvaluator'
 import { computeBestRoleRank, type CvCriterionScores } from '@/lib/screening/rubrics'
 import VoiceScreeningBoard, { type VoiceBoardItem } from '@/components/VoiceScreeningBoard'
+import LoadError from '@/components/LoadError'
 import type { PipelineStage } from '@/lib/supabase/types'
 import type {
   CallEvaluationRow,
@@ -41,6 +42,15 @@ export default async function VoiceScreeningPage() {
   const migrationMissing =
     Boolean(sessionsErr) &&
     (sessionsErr?.code === '42P01' || sessionsErr?.code === 'PGRST205')
+
+  if (!migrationMissing && !sessions) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-2xl font-bold text-slate-900">Voice Screening</h1>
+        <LoadError what="the voice screenings" />
+      </div>
+    )
+  }
 
   if (migrationMissing || !sessions) {
     return (

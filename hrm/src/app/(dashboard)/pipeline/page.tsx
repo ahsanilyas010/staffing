@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import PipelineBoard from '@/components/PipelineBoard'
+import LoadError from '@/components/LoadError'
 import { orLikeValue } from '@/lib/filters'
 import type { Candidate, PipelineStage } from '@/lib/supabase/types'
 
@@ -27,7 +28,7 @@ export default async function PipelinePage({
     )
   }
 
-  const [{ data: stages }, { data: candidates }] = await Promise.all([
+  const [{ data: stages, error: stagesError }, { data: candidates, error: candidatesError }] = await Promise.all([
     supabase
       .from('pipeline_stages')
       .select('*')
@@ -59,6 +60,7 @@ export default async function PipelinePage({
           {q && <Link href="/pipeline" className="btn-ghost">Clear</Link>}
         </form>
       </div>
+      {(stagesError || candidatesError) && <LoadError what="the pipeline" />}
       <PipelineBoard
         stages={(stages ?? []) as PipelineStage[]}
         candidates={(candidates ?? []) as Candidate[]}
