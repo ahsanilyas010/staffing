@@ -6,7 +6,8 @@ import { signInLink } from '@/lib/clientLogins'
 
 // HR gives a person at a client company a login for the client portal.
 // Returns a one-time link for HR to send to that person; no email is sent.
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const access = await requireHrAccess('write')
   if (!access.ok) return access.response
   const { supabase } = access

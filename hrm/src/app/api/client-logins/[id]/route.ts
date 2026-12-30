@@ -6,7 +6,8 @@ import { isUuid } from '@/lib/clients'
 // HR takes a client portal login away. The login is deleted in the sign-in
 // service, and the database removes its client_users row with it, so the
 // person loses access at once, even while still signed in.
-export async function DELETE(_request: NextRequest, { params }: { params: { id: string } }) {
+export async function DELETE(_request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const access = await requireHrAccess('write')
   if (!access.ok) return access.response
   const { supabase } = access

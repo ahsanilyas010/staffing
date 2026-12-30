@@ -8,7 +8,8 @@ export const metadata: Metadata = {
   referrer: 'no-referrer',
 }
 
-export default function SchedulePage({ params }: { params: { token: string } }) {
+export default async function SchedulePage(props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   return (
     <main className="min-h-screen bg-slate-50 py-8 px-4">
       <div className="max-w-lg mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8">

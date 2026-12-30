@@ -3,7 +3,8 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { isUuid } from '@/lib/uploads'
 
 // token === application id
-export async function GET(request: NextRequest, { params }: { params: { token: string } }) {
+export async function GET(request: NextRequest, props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   if (!isUuid(params.token)) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
   const supabase = createServiceClient()

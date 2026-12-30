@@ -8,10 +8,8 @@ const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/
 // POST /api/opt-out/[token] — One-click candidate opt-out.
 // Uses POST (not GET) so WhatsApp/email link-preview crawlers cannot accidentally
 // unsubscribe a candidate when fetching page metadata.
-export async function POST(
-  _request: NextRequest,
-  { params }: { params: { token: string } }
-) {
+export async function POST(_request: NextRequest, props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   if (!TOKEN_RE.test(params.token ?? '')) {
     return NextResponse.json({ error: 'Invalid opt-out link' }, { status: 404 })
   }

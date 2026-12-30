@@ -63,7 +63,8 @@ async function readSubmission(request: NextRequest): Promise<Submission | Refusa
   return { status: 415, error: 'Unsupported request' }
 }
 
-export async function POST(request: NextRequest, { params }: { params: { token: string } }) {
+export async function POST(request: NextRequest, props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   if (!isUuid(params.token)) return refuse(404, 'Not found')
 
   // Refuse an oversized body before reading it (multipart adds a little overhead).

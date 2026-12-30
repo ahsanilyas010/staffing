@@ -7,7 +7,8 @@ import type { HrUserRole } from '@/lib/supabase/types'
 
 export const revalidate = 0
 
-export default async function RequisitionsPage({ searchParams }: { searchParams: { client?: string } }) {
+export default async function RequisitionsPage(props: { searchParams: Promise<{ client?: string }> }) {
+  const searchParams = await props.searchParams
   const supabase = createClient()
 
   let query = supabase

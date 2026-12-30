@@ -7,7 +7,8 @@ import { signInLink, type SignInLinkType } from '@/lib/clientLogins'
 // A fresh one-time link for a client login that exists: the first link ran
 // out before it was used, or the person forgot their password. Asking for a
 // new link cancels the one before it.
-export async function POST(_request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(_request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const access = await requireHrAccess('write')
   if (!access.ok) return access.response
   const { supabase } = access

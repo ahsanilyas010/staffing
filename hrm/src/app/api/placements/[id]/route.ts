@@ -7,7 +7,8 @@ const ENDINGS = ['ended', 'terminated'] as const
 
 // HR ends an active placement: the person finished, left, or was placed by
 // mistake. Placements are never deleted, so this is the way to undo one.
-export async function PATCH(request: NextRequest, { params }: { params: { id: string } }) {
+export async function PATCH(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const access = await requireHrAccess('write')
   if (!access.ok) return access.response
   const { supabase, user } = access

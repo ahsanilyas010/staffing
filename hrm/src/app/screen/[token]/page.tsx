@@ -2,7 +2,8 @@ import VoiceScreeningFlow from '@/components/VoiceScreeningFlow'
 
 export const dynamic = 'force-dynamic'
 
-export default function VoiceScreenPage({ params }: { params: { token: string } }) {
+export default async function VoiceScreenPage(props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   return (
     <main className="min-h-screen bg-slate-50 py-6 sm:py-10 px-3 sm:px-4">
       <div className="max-w-2xl mx-auto">

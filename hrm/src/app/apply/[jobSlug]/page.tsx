@@ -4,7 +4,8 @@ import { notFound } from 'next/navigation'
 
 export const revalidate = 0
 
-export default async function ApplyPage({ params }: { params: { jobSlug: string } }) {
+export default async function ApplyPage(props: { params: Promise<{ jobSlug: string }> }) {
+  const params = await props.params
   const supabase = createServiceClient()
   const { data: job } = await supabase
     .from('jobs')

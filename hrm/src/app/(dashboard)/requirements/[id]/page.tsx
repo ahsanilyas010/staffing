@@ -5,7 +5,8 @@ import type { ClientRequirement, ClientRequirementNote, HrUser, HrUserRole } fro
 
 export const revalidate = 0
 
-export default async function RequirementPage({ params }: { params: { id: string } }) {
+export default async function RequirementPage(props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const supabase = createClient()
 
   const [{ data: requirement }, { data: notes }, { data: hrUsers }, { data: role }] = await Promise.all([

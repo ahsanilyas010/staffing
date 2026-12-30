@@ -6,7 +6,8 @@ import { isClientAnswer, isUuid } from '@/lib/clients'
 // client who answered by phone or email. Clients answering in the portal go
 // through /api/client/submissions/[id]/respond. Once migration 013 is
 // applied, the database also records which login gave the answer.
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const access = await requireHrAccess('write')
   if (!access.ok) return access.response
   const { supabase } = access

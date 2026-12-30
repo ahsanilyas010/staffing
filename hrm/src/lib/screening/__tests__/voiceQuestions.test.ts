@@ -42,7 +42,7 @@ describe('voiceQuestions', () => {
       const clips = getQuestionSet(version).tasks.flatMap((t) => (t.audioClip ? [t.audioClip] : []))
       expect(clips).toHaveLength(2)
       for (const clip of clips) {
-        // Under /screen, so the middleware lets a candidate load it without a login.
+        // Under /screen, so the proxy lets a candidate load it without a login.
         expect(clip.src).toMatch(/^\/screen\/clips\//)
         const file = join(process.cwd(), 'public', clip.src)
         expect(statSync(file).size, clip.src).toBeGreaterThan(50_000)

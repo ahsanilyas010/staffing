@@ -9,7 +9,8 @@ import { dbErrorStatus, isUuid } from '@/lib/clients'
 // Body (optional): { client_id } to add the requirement to a client that
 // already exists. Without it, a client with the same name is NOT reused
 // silently: the answer is 409 with that client, and the screen asks first.
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const access = await requireHrAccess('write')
   if (!access.ok) return access.response
   const { supabase } = access

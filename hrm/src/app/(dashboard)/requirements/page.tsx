@@ -11,7 +11,8 @@ export const revalidate = 0
 
 type Params = { q?: string; status?: string; type?: string; urgency?: string; assigned?: string }
 
-export default async function RequirementsPage({ searchParams }: { searchParams: Params }) {
+export default async function RequirementsPage(props: { searchParams: Promise<Params> }) {
+  const searchParams = await props.searchParams
   const supabase = createClient()
   const q        = searchParams.q?.trim() || ''
   const status   = searchParams.status || ''

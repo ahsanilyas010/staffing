@@ -8,7 +8,8 @@ import { createServiceClient } from '@/lib/supabase/service'
 
 const UpdateSchema = z.object({ status: z.enum(['completed', 'no_show', 'cancelled']) })
 
-export async function PATCH(request: NextRequest, { params }: { params: { id: string } }) {
+export async function PATCH(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const auth = await requireHrAccess('write')
   if (!auth.ok) return auth.response
 

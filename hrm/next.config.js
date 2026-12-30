@@ -19,9 +19,7 @@ const nextConfig = {
       },
     ]
   },
-  experimental: {
-    // pdf-parse v2 bundles pdfjs-dist / @napi-rs/canvas which must stay external on Vercel
-    serverComponentsExternalPackages: ['pdf-parse', '@napi-rs/canvas'],
-  },
+  // pdf-parse v2 bundles pdfjs-dist / @napi-rs/canvas which must stay external on Vercel
+  serverExternalPackages: ['pdf-parse', '@napi-rs/canvas'],
 }
 module.exports = nextConfig

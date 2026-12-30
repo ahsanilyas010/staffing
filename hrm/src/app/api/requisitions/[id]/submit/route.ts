@@ -6,7 +6,8 @@ import { isUuid } from '@/lib/clients'
 const MAX_PER_REQUEST = 50
 
 // HR puts candidates forward for a client's requisition.
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const access = await requireHrAccess('write')
   if (!access.ok) return access.response
   const { supabase, user } = access

@@ -15,10 +15,8 @@ const UploadUrlRequestSchema = z.object({
   ext: z.string().trim().toLowerCase().refine(isValidAudioExtension, 'Unsupported audio format'),
 })
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: { token: string } }
-) {
+export async function POST(request: NextRequest, props: { params: Promise<{ token: string }> }) {
+  const params = await props.params
   let body: z.infer<typeof UploadUrlRequestSchema>
   try {
     body = UploadUrlRequestSchema.parse(await request.json())

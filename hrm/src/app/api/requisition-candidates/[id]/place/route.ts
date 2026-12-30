@@ -6,7 +6,8 @@ import { dbErrorStatus, isIsoDate, isUuid, optionalAmount } from '@/lib/clients'
 // Places a candidate the client approved. public.place_candidate()
 // (migration 012) creates the placement, marks the submission placed and
 // fills the requisition in one transaction.
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const access = await requireHrAccess('write')
   if (!access.ok) return access.response
   const { supabase, user } = access

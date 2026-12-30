@@ -6,7 +6,8 @@ import { dbErrorStatus, isClientAnswer, isUuid } from '@/lib/clients'
 // them. client_respond() (migration 013) decides whether this login may: it
 // only finds a candidate put forward to the caller's own company.
 // (Staff record an answer through /api/requisition-candidates/[id]/respond.)
-export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+export async function POST(request: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const params = await props.params
   const access = await requireSignedIn()
   if (!access.ok) return access.response
   const { supabase } = access

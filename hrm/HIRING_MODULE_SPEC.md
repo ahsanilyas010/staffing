@@ -1,6 +1,6 @@
 # HIRING_MODULE_SPEC.md
 ## Automated Hiring, Voice Screening, Onboarding and Staff Augmentation
-### Repo: ahsanilyas010/staffing, app in `hrm/` (Next.js 14 App Router + Supabase + Vercel)
+### Repo: ahsanilyas010/staffing, app in `hrm/` (Next.js 16 App Router + Supabase + Vercel)
 
 Read `CONTEXT.md` and `hrm/SETUP.md` first. This spec EXTENDS the existing schema (migrations 001 to 007). Do not rename or replace existing tables, RLS helpers, or the 9 seeded pipeline stages.
 
