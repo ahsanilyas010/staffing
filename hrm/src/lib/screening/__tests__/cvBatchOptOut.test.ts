@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
+import { createFakeSupabase } from '@/lib/__tests__/fakeSupabase'
+import { ASSORTED_COMPANY_ID } from '@/lib/company/defaultCompany'
+import { CV_CRITERIA_VERSION } from '@/lib/screening/rubrics'
 
 const mockRequireHrAccess = vi.fn()
 const mockGetCvEvaluatorConfig = vi.fn()
@@ -44,57 +47,27 @@ function makeRequest(payload: Record<string, unknown>): NextRequest {
 function makeFakeSupabase(opts: {
   candidates?: Array<Record<string, unknown>>
   existingEvals?: Array<Record<string, unknown>>
-  optOutRows?: Array<{ candidate_id: string }> | null
-  optOutError?: { code: string; message: string } | null
+  /** `candidates` holds the contact details of the record that opted out. */
+  optOutRows?: Array<{
+    candidate_id: string
+    candidates?: { phone_e164: string | null; email: string | null }
+  }>
+  optOutError?: { code: string; message: string }
 }) {
-  return {
-    from: (table: string) => {
-      if (table === 'candidates') {
-        return {
-          select: () => ({
-            not: () => ({
-              order: async () => ({ data: opts.candidates ?? [], error: null }),
-            }),
-          }),
-        }
-      }
-
-      if (table === 'cv_evaluations') {
-        return {
-          select: () => ({
-            eq: () => ({
-              order: async () => ({ data: opts.existingEvals ?? [], error: null }),
-            }),
-          }),
-          insert: () => ({
-            select: () => ({
-              maybeSingle: async () => ({ data: { id: 'eval-1' }, error: null }),
-            }),
-          }),
-        }
-      }
-
-      if (table === 'candidate_opt_outs') {
-        return {
-          select: () => ({
-            eq: () => ({
-              eq: async () => ({
-                data: opts.optOutError ? null : (opts.optOutRows ?? []),
-                error: opts.optOutError ?? null,
-              }),
-            }),
-          }),
-        }
-      }
-
-      throw new Error(`Unexpected table: ${table}`)
+  return createFakeSupabase({
+    tables: {
+      candidates: opts.candidates ?? [],
+      cv_evaluations: (opts.existingEvals ?? []).map((e) => ({ criteria_version: CV_CRITERIA_VERSION, ...e })),
+      candidate_opt_outs: (opts.optOutRows ?? []).map((o, i) => ({
+        id: `o${i}`,
+        company_id: ASSORTED_COMPANY_ID,
+        channel: 'all',
+        candidates: null,
+        ...o,
+      })),
     },
-    storage: {
-      from: () => ({
-        download: async () => ({ data: new Blob(['fake cv']), error: null }),
-      }),
-    },
-  }
+    failOn: (table) => (table === 'candidate_opt_outs' ? (opts.optOutError ?? null) : null),
+  }).client
 }
 
 describe('POST /api/screening/cv-batch opt-out enforcement', () => {
@@ -140,7 +113,7 @@ describe('POST /api/screening/cv-batch opt-out enforcement', () => {
     expect(mockEvaluateCv).not.toHaveBeenCalled()
   })
 
-  it('returns 500 and fails closed when candidate_opt_outs lookup errors', async () => {
+  it('returns 503 and fails closed when candidate_opt_outs lookup errors', async () => {
     const supabase = makeFakeSupabase({
       candidates: [
         {
@@ -168,7 +141,7 @@ describe('POST /api/screening/cv-batch opt-out enforcement', () => {
     const res = await POST(makeRequest({ mode: 'unscored' }))
     const json = await res.json()
 
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(503)
     expect(String(json.error).toLowerCase()).toContain('fail-closed')
     expect(mockEvaluateCv).not.toHaveBeenCalled()
   })
@@ -251,5 +224,58 @@ describe('POST /api/screening/cv-batch opt-out enforcement', () => {
     expect(res.status).toBe(200)
     expect(json.processed).toBe(0)
     expect(mockEvaluateCv).not.toHaveBeenCalled()
+  })
+
+  describe('the same person on a second record', () => {
+    const person = (n: number, over: Record<string, unknown>) => ({
+      id: `${n}0000000-0000-4000-8000-000000000000`,
+      first_name: 'Ayesha', last_name: 'Khan', email: `p${n}@example.com`, phone: null, phone_e164: null,
+      preferred_role: null, experience_years: null, cv_file_path: 'bad path', cv_file_name: null, ...over,
+    })
+    // Neither record is the one that opted out; only the contact details match.
+    const run = async (payload: Record<string, unknown>, candidates: Record<string, unknown>[]) => {
+      const supabase = makeFakeSupabase({
+        candidates,
+        optOutRows: [
+          { candidate_id: OPTED_OUT_CANDIDATE_ID, candidates: { phone_e164: '+923001234567', email: 'Ayesha@Example.com' } },
+        ],
+      })
+      mockRequireHrAccess.mockResolvedValue({ ok: true, supabase, user: { id: 'hr-1' }, role: 'recruiter' })
+      return (await POST(makeRequest(payload))).json()
+    }
+
+    it.each([
+      ['phone number', { phone_e164: '+923001234567' }],
+      ['email, whatever its capitals', { email: 'ayesha@example.com' }],
+    ])('is skipped when it has the same %s', async (_label, over) => {
+      const match = person(2, over)
+      for (const payload of [{ mode: 'unscored' }, { mode: 'rescore_ids', candidateIds: [match.id] }]) {
+        const json = await run(payload, [match])
+        expect(json.processed).toBe(0)
+        expect(json.remainingUnscored).toBe(0)
+      }
+    })
+
+    it('does not hold back anyone else', async () => {
+      const json = await run({ mode: 'unscored' }, [person(2, {}), person(3, { phone_e164: '+923009999999' })])
+      expect(json.processed).toBe(2)
+    })
+  })
+
+  it('sees an evaluation that lies past the first 1,000 rows', async () => {
+    const newer = Array.from({ length: 1000 }, (_, i) => ({
+      id: `e${i}`, candidate_id: `other-${i}`, cv_file_path: 'x', outcome: 'scored', created_at: '2026-12-21T00:00:00Z',
+    }))
+    const id = '40000000-0000-4000-8000-000000000000'
+    const supabase = makeFakeSupabase({
+      candidates: [{ id, email: 'a@example.com', phone_e164: null, cv_file_path: 'cv.pdf' }],
+      existingEvals: [
+        ...newer,
+        { id: 'old', candidate_id: id, cv_file_path: 'cv.pdf', outcome: 'scored', created_at: '2026-12-01T00:00:00Z' },
+      ],
+    })
+    mockRequireHrAccess.mockResolvedValue({ ok: true, supabase, user: { id: 'hr-1' }, role: 'recruiter' })
+    const json = await (await POST(makeRequest({ mode: 'unscored' }))).json()
+    expect(json.processed).toBe(0)
   })
 })

@@ -85,6 +85,10 @@ class FakeQuery implements PromiseLike<{ data: unknown; error: DbError | null; c
   neq(column: string, value: unknown) {
     return this.where((r) => r[column] !== value)
   }
+  /** Only the "is not null" form, the one the app uses. */
+  not(column: string, _operator: 'is', _value: null) {
+    return this.where((r) => (r[column] ?? null) !== null)
+  }
   is(column: string, value: null) {
     return this.where((r) => (r[column] ?? null) === value)
   }
