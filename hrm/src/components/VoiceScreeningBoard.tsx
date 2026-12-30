@@ -536,7 +536,7 @@ export default function VoiceScreeningBoard({
       {/* Main split layout: Ranking table + Detail Review panel */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: Ranked Sessions List */}
-        <div className="xl:col-span-5 card overflow-hidden">
+        <div className="xl:col-span-5 card overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="border-b border-slate-100 bg-slate-50 text-xs text-slate-500">
               <tr>

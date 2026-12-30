@@ -103,12 +103,12 @@ export default function CandidateProfile({
 
       {/* Header card */}
       <div className="card p-6">
-        <div className="flex items-start gap-4">
+        <div className="flex flex-wrap items-start gap-4">
           <div className="h-14 w-14 rounded-full bg-brand-100 text-brand-700 text-lg font-bold
                           flex items-center justify-center shrink-0">
             {initials(candidate.first_name, candidate.last_name)}
           </div>
-          <div className="flex-1 min-w-0">
+          <div className="flex-1 min-w-[14rem]">
             <h1 className="text-xl font-bold text-slate-900">
               {candidate.first_name} {candidate.last_name}
             </h1>
