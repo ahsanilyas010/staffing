@@ -30,6 +30,22 @@ describe('POST /api/candidates/import', () => {
     expect(added[0]).toMatchObject({ email: 'new@example.com', country: 'Lahore, Pakistan', phone: null, source: 'referral' })
   })
 
+  it('saves consent only when HR ticked the box for the file', async () => {
+    const csv = (email: string) => `first_name,last_name,email\nA,One,${email}`
+    await send({ csv: csv('yes@example.com'), consent: true })
+    await send({ csv: csv('no@example.com'), consent: false })
+    await send({ csv: csv('missing@example.com') })
+    await send({ csv: csv('text@example.com'), consent: 'true' })
+    const saved = Object.fromEntries(db.rows('candidates').filter((c) => c.id !== 'c1').map((c) => [c.email, c.consent]))
+    expect(saved).toEqual({
+      'yes@example.com': true, 'no@example.com': false, 'missing@example.com': false, 'text@example.com': false,
+    })
+    expect(db.rows('activity_log').map((a) => a.reason)).toEqual([
+      'CSV import: csv_import (consent confirmed)',
+      ...Array(3).fill('CSV import: csv_import (consent not confirmed)'),
+    ])
+  })
+
   it('answers 400 with a reason instead of failing on a bad request', async () => {
     expect((await send('not json')).status).toBe(400)
     expect((await send({ csv: 'name\nx' })).status).toBe(400)

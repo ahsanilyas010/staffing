@@ -18,6 +18,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Choose a CSV file to import.' }, { status: 400 })
   }
   const source = typeof body.source === 'string' && body.source ? body.source : 'csv_import'
+  // HR says for each file whether its people agreed. Anything but a clear yes is saved as no.
+  const consent = body.consent === true
 
   const parsed = parseCandidateCsv(body.csv)
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 })
@@ -62,7 +64,7 @@ export async function POST(request: NextRequest) {
         country: row.country || null,
         preferred_role: row.preferred_role || null,
         experience_years: row.experience_years || null,
-        consent: true,
+        consent,
         status: 'new',
         source: row.source || source,
       })
@@ -82,7 +84,7 @@ export async function POST(request: NextRequest) {
       entityId: candidate.id,
       actor: user.id,
       action: 'imported',
-      reason: `CSV import: ${source}`,
+      reason: `CSV import: ${source} (consent ${consent ? 'confirmed' : 'not confirmed'})`,
     })
 
     knownEmails.add(email)
