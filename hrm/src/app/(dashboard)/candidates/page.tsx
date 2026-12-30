@@ -69,7 +69,7 @@ export default async function CandidatesPage({
       </form>
 
       {/* Table */}
-      <div className="card overflow-hidden">
+      <div className="card overflow-x-auto [&_td:last-child]:whitespace-nowrap">
         <table className="w-full text-sm">
           <thead className="border-b border-slate-100 bg-slate-50">
             <tr>
