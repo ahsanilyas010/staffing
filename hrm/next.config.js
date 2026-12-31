@@ -17,8 +17,9 @@ const nextConfig = {
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
         ],
       },
-      // The link that starts an AI call: send its address nowhere, store it nowhere.
-      ...['/confirm-call/:path*', '/api/confirm-call/:path*'].map((source) => ({
+      // Links that start an AI call, answer an offer or take documents: send their
+      // address nowhere, store them nowhere.
+      ...['confirm-call', 'offer', 'onboard'].flatMap((name) => [`/${name}/:path*`, `/api/${name}/:path*`]).map((source) => ({
         source,
         headers: [
           { key: 'Referrer-Policy', value: 'no-referrer' },

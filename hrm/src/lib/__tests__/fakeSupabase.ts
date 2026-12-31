@@ -244,6 +244,10 @@ export function createFakeSupabase(opts: FakeSupabaseOptions = {}) {
           files.set(path, { created_at: new Date().toISOString(), bytes })
           return { data: { path }, error: null }
         },
+        createSignedUrl: async (path: string, seconds: number) => ({
+          data: { signedUrl: `https://files.test/${path}?seconds=${seconds}` },
+          error: null,
+        }),
         download: async (path: string) => {
           const file = files.get(path)
           return file

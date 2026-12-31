@@ -45,7 +45,7 @@ function OfferLetterDocument(props: OfferLetterProps) {
           </View>
           <View style={styles.row}>
             <Text style={styles.rowLabel}>Monthly Salary</Text>
-            <Text style={styles.rowValue}>PKR {props.salaryPkr.toLocaleString()}</Text>
+            <Text style={styles.rowValue}>PKR {props.salaryPkr.toLocaleString('en-US')}</Text>
           </View>
           <View style={styles.row}>
             <Text style={styles.rowLabel}>Start Date</Text>
@@ -80,4 +80,24 @@ function OfferLetterDocument(props: OfferLetterProps) {
 
 export async function renderOfferLetterPdf(props: OfferLetterProps): Promise<Buffer> {
   return renderToBuffer(<OfferLetterDocument {...props} />)
+}
+
+/** What the new employee typed, as a page, so that HR handles it like any other document. */
+export async function renderEmergencyContactPdf(props: { name: string; relationship: string; phone: string }): Promise<Buffer> {
+  const rows = [['Name', props.name], ['Relationship', props.relationship], ['Phone', props.phone]]
+  return renderToBuffer(
+    <Document>
+      <Page size="A4" style={styles.page}>
+        <Text style={styles.header}>Emergency contact</Text>
+        <View style={styles.table}>
+          {rows.map(([label, value]) => (
+            <View key={label} style={styles.row}>
+              <Text style={styles.rowLabel}>{label}</Text>
+              <Text style={styles.rowValue}>{value}</Text>
+            </View>
+          ))}
+        </View>
+      </Page>
+    </Document>
+  )
 }

@@ -29,6 +29,7 @@ import {
   type OutreachChannel,
 } from '@/lib/company/defaultCompany'
 import { recordUsageEvent } from '@/lib/metering/usageLedger'
+import { isOfferMessage, offerMessage, renewOfferLink } from '@/lib/offers/links'
 import { isPakistanMobile, normalizePhone } from '@/lib/phone'
 import { sendEmail } from '@/lib/providers/email'
 import { sendSms } from '@/lib/providers/sms'
@@ -137,10 +138,13 @@ export async function sendCandidateOutreach(
   const effectiveChannels = resolveEffectiveChannels(company.channelSettings).filter(
     (ch) => !phoneOnly || PHONE_CHANNELS.has(ch)
   )
-  // What the log keeps of the message and its link.
-  const loggedLink = phoneOnly ? null : (params.actionUrl ?? null)
+  // What the log keeps of the message and its link. Every HR login can read the
+  // log, so a link that opens a salary or takes documents is never in it.
+  const offerLink = isOfferMessage(params.templateKey)
+  const privateLink = phoneOnly || offerLink
+  const loggedLink = privateLink ? null : (params.actionUrl ?? null)
   const loggedText = (text: string) =>
-    phoneOnly && params.actionUrl ? text.replaceAll(params.actionUrl, '[private link]') : text
+    privateLink && params.actionUrl ? text.replaceAll(params.actionUrl, '[private link]') : text
   const skipSet = new Set<OutreachChannel>(params.skipChannels ?? [])
   const attempted: ChannelAttempt[] = []
 
@@ -283,7 +287,7 @@ export async function sendCandidateOutreach(
         fallback_order: effectiveChannels,
         attempted_channels: attempted,
         template_key: params.templateKey,
-        template_vars: phoneOnly ? {} : (opts.templateVars ?? {}),
+        template_vars: privateLink ? {} : (opts.templateVars ?? {}),
         subject: params.subject,
         body_text: loggedText(opts.bodyText),
         action_url: loggedLink,
@@ -617,10 +621,12 @@ export async function sendCandidateOutreach(
           outreach_message_id: messageId,
           task_type: params.templateKey,
           title: params.taskTitle ?? `Send ${params.templateKey.replace(/_/g, ' ')} to ${candidateName}`,
-          instructions: priorFailures
+          instructions: offerLink
+            ? 'The private link is not saved here. An admin or recruiter copies it when it is made, or makes a new one: on the candidate page for an offer, on the Onboarding page for documents.'
+            : priorFailures
             ? `Automated channels unavailable (${priorFailures}). Send manually via WhatsApp/Phone/Email.`
             : 'Send manually via WhatsApp, phone, or email and mark done.',
-          draft_message: bodyWithOptOut,
+          draft_message: loggedText(bodyWithOptOut),
           action_url: loggedLink,
           status: 'open',
           created_by: params.createdBy ?? null,
@@ -834,6 +840,39 @@ export async function handleTwilioDeliveryStatus(
         providers: params.providers,
       })
       if (!fallbackResult.ok) await stopAutoCallRequest(serviceSupabase, link.requestId, 'link_not_delivered')
+      return { handled: true, action: 'fallback_triggered', fallbackResult }
+    }
+
+    if (isOfferMessage(templateKey)) {
+      // Its link is not in the log either. Make a new one only if a message can
+      // still carry it: a task for HR cannot, and HR may be using the old link.
+      const canStillSend = ((msg.fallback_order as OutreachChannel[] | null) ?? []).some(
+        (ch) => ch !== 'manual' && !skipChannels.includes(ch)
+      )
+      const candidateId = msg.candidate_id as string
+      const applicationId = (msg.application_id as string | null) ?? null
+      const link = canStillSend ? await renewOfferLink(serviceSupabase, templateKey, applicationId) : null
+      // No longer open: answered, withdrawn, expired or finished.
+      if (canStillSend && !link) return { handled: true, action: 'status_updated' }
+      const { data: person } = await serviceSupabase
+        .from('candidates')
+        .select('first_name')
+        .eq('id', candidateId)
+        .maybeSingle()
+      const text = offerMessage(templateKey, person?.first_name, link ?? '[private link]')
+      const fallbackResult = await sendCandidateOutreach(serviceSupabase, {
+        companyId: msg.company_id as string,
+        candidateId,
+        applicationId,
+        templateKey,
+        subject: text.subject,
+        bodyText: text.body,
+        actionUrl: link,
+        createdBy: (msg.created_by as string | null) ?? null,
+        skipChannels,
+        parentMessageId: msg.id as string,
+        providers: params.providers,
+      })
       return { handled: true, action: 'fallback_triggered', fallbackResult }
     }
 

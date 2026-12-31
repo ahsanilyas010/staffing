@@ -1,103 +1,58 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
+import { addCandidateNote } from '@/lib/candidateNotes'
+import { createPrivateLink, linkHash } from '@/lib/offers/links'
+import { INVALID_LINK, NO_STORE, refuse, sendOfferMessage } from '@/lib/offers/offerServer'
+import { ONBOARDING_ITEMS } from '@/lib/offers/onboardingItems'
 import { createServiceClient } from '@/lib/supabase/service'
-import { logActivity } from '@/lib/activity'
+
+// Public: the link is the only key. Only this POST answers an offer, so opening
+// the link or a preview of it never does.
+const AnswerSchema = z.discriminatedUnion('answer', [
+  z.object({ answer: z.literal('accepted'), agreed: z.literal(true) }),
+  z.object({ answer: z.literal('declined') }),
+])
 
 export async function POST(request: NextRequest, props: { params: Promise<{ token: string }> }) {
-  const params = await props.params
-  const { response } = await request.json()
-  if (!['accepted', 'declined'].includes(response)) {
-    return NextResponse.json({ error: 'Invalid response' }, { status: 400 })
-  }
+  const { token } = await props.params
+  const parsed = AnswerSchema.safeParse(await request.json().catch(() => null))
+  if (!parsed.success) return refuse(400, 'Please tick the box to accept the offer.')
+  const hash = linkHash(token)
+  if (!hash) return refuse(404, INVALID_LINK)
+  const { answer } = parsed.data
 
   const supabase = createServiceClient()
-
-  const { data: offer } = await supabase
-    .from('offers')
-    .select('id, application_id, expires_at, status')
-    .eq('token', params.token)
-    .single()
-
-  if (!offer) return NextResponse.json({ error: 'Offer not found' }, { status: 404 })
-
-  if (offer.status !== 'sent') {
-    return NextResponse.json({ error: 'This offer has already been responded to or has expired' }, { status: 409 })
-  }
-
-  if (offer.expires_at && new Date(offer.expires_at) < new Date()) {
-    await supabase.from('offers').update({ status: 'expired' }).eq('id', offer.id)
-    return NextResponse.json({ error: 'This offer has expired' }, { status: 410 })
-  }
-
-  await supabase
-    .from('offers')
-    .update({
-      status: response,
-      response,
-      responded_at: new Date().toISOString(),
-    })
-    .eq('id', offer.id)
-
-  await logActivity(supabase, {
-    entityType: 'offer',
-    entityId: offer.id,
-    action: `offer_${response}`,
-    reason: `Candidate ${response} the offer`,
+  const onboarding = createPrivateLink('onboard')
+  const { data, error } = await supabase.rpc('respond_to_offer', {
+    p_token_hash: hash,
+    p_answer: answer,
+    p_onboarding_token_hash: answer === 'accepted' ? onboarding.tokenHash : null,
+    p_items: answer === 'accepted' ? ONBOARDING_ITEMS.map(({ key, label, required }) => ({ key, label, required })) : null,
   })
-
-  if (response === 'accepted') {
-    const { data: onboardingStage } = await supabase
-      .from('pipeline_stages')
-      .select('id')
-      .eq('stage_type', 'onboarding')
-      .single()
-
-    if (onboardingStage) {
-      await supabase.from('applications').update({ stage_id: onboardingStage.id }).eq('id', offer.application_id)
-    }
-
-    const { data: application } = await supabase
-      .from('applications')
-      .select('id, job_id, jobs(onboarding_checklist)')
-      .eq('id', offer.application_id)
-      .single()
-
-    const checklist = ((application as any)?.jobs?.onboarding_checklist ?? []) as {
-      key: string
-      label: string
-      required: boolean
-    }[]
-
-    if (checklist.length > 0) {
-      await supabase.from('onboarding_items').insert(
-        checklist.map((item) => ({
-          application_id: offer.application_id,
-          item_key: item.key,
-          label: item.label,
-          required: item.required,
-        }))
-      )
-    }
-
-    await logActivity(supabase, {
-      entityType: 'application',
-      entityId: offer.application_id,
-      action: 'onboarding_started',
-      reason: `${checklist.length} onboarding items created`,
-    })
-  } else {
-    const { data: rejectedStage } = await supabase
-      .from('pipeline_stages')
-      .select('id')
-      .eq('stage_type', 'rejected')
-      .single()
-
-    if (rejectedStage) {
-      await supabase
-        .from('applications')
-        .update({ stage_id: rejectedStage.id, status: 'withdrawn', rejection_reason: 'Declined offer' })
-        .eq('id', offer.application_id)
-    }
+  if (error) {
+    console.error('[offer] Could not save the answer', { code: error.code })
+    return refuse(500, 'Your answer could not be saved. Please try again.')
   }
+  const saved = data as { result: string; candidate_id: string; application_id: string }
+  if (saved.result !== answer) return refuse(404, INVALID_LINK)
 
-  return NextResponse.json({ ok: true, response })
+  // The answer stands from here on, whatever happens to the note and the message.
+  if (answer === 'declined') {
+    await addCandidateNote(supabase, { candidateId: saved.candidate_id, content: 'Candidate declined the offer.' })
+  } else {
+    const delivery = await sendOfferMessage(supabase, 'onboarding_invite', {
+      candidateId: saved.candidate_id,
+      applicationId: saved.application_id,
+      link: onboarding.url,
+      createdBy: null,
+    })
+    const reached = delivery.sent && delivery.channel !== 'manual'
+    await addCandidateNote(supabase, {
+      candidateId: saved.candidate_id,
+      content: reached
+        ? 'Candidate accepted the offer. The link for documents was sent.'
+        : 'Candidate accepted the offer. The link for documents could not be sent: make a new one on the Onboarding page.',
+    })
+  }
+  return NextResponse.json({ result: answer }, { headers: NO_STORE })
 }
