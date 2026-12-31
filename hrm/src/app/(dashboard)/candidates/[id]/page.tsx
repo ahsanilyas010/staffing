@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import CandidateProfile from '@/components/CandidateProfile'
 import type { OfferRow } from '@/components/OfferPanel'
 import { hasHrLevel } from '@/lib/auth/guards'
+import { loadLiveScripts, loadUsedScripts } from '@/lib/calls/callScriptServer'
 import { PHONE_CALL_COLUMNS, type PhoneCallRow } from '@/lib/calls/phoneCalls'
 import { checkCandidateOptOut } from '@/lib/outreach/optOut'
 import { missingPhoneCallSettings } from '@/lib/providers/voice'
@@ -89,6 +90,16 @@ export default async function CandidatePage(props: { params: Promise<{ id: strin
       ? 'Could not load the offer. Please reload the page.'
       : null
 
+  // Both are empty while migration 019 is not applied.
+  const [callScripts, usedScripts] = await Promise.all([
+    loadLiveScripts(supabase),
+    loadUsedScripts(
+      supabase,
+      'phone_calls',
+      ((phoneCalls ?? []) as PhoneCallRow[]).filter((c) => c.role_track === 'general').map((c) => c.id)
+    ),
+  ])
+
   const missingSettings = missingPhoneCallSettings()
   const callsNotReady = isMissingTable(phoneCallsErr)
     ? 'AI calls are not switched on yet: database migration 016 has to be applied first.'
@@ -115,6 +126,8 @@ export default async function CandidatePage(props: { params: Promise<{ id: strin
       applications={(applications ?? []) as any}
       phoneCalls={(phoneCalls ?? []) as PhoneCallRow[]}
       callsNotReady={callsNotReady}
+      callScripts={callScripts}
+      usedScripts={usedScripts}
       offer={canManageOffers ? { applicationId, row: (offers?.[0] ?? null) as OfferRow | null, notReady: offersNotReady } : null}
       optOut={optOut}
       canWrite={hasHrLevel(hrUser?.role, 'write')}

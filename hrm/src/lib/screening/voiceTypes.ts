@@ -1,5 +1,5 @@
+import type { CallRoleTrack, QuestionResult } from '@/lib/calls/callScripts'
 import type {
-  BpoRoleId,
   VoiceCriterionConfidence,
   VoiceCriterionScores,
 } from './voiceRubrics'
@@ -21,7 +21,7 @@ export interface ScreeningSessionRow {
   id: string
   candidate_id: string
   application_id: string | null
-  role_track: BpoRoleId
+  role_track: CallRoleTrack
   question_set_version: string
   expires_at: string
   status: ScreeningSessionStatus
@@ -66,8 +66,11 @@ export interface CallEvaluationRow {
   model_id: string
   outcome: CallEvaluationOutcome
   error_text: string | null
+  /** For a job call only the three about English, or null. */
   criterion_scores: VoiceCriterionScores | null
   criterion_confidence: VoiceCriterionConfidence | null
+  /** Job calls only. Missing while migration 019 is not applied. */
+  question_results?: QuestionResult[] | null
   evidence: VoiceEvidenceItem[] | null
   transcripts: Partial<Record<VoiceTaskKey, string>> | null
   measured_metrics: SessionMeasuredMetrics | null

@@ -4,8 +4,9 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Loader2, PhoneCall } from 'lucide-react'
+import { BUILT_IN_CALLS, type LiveScript } from '@/lib/calls/callScripts'
+import type { UsedScript } from '@/lib/calls/callScriptServer'
 import type { PhoneCallRow, PhoneCallStatus } from '@/lib/calls/phoneCalls'
-import type { BpoRoleId } from '@/lib/screening/voiceRubrics'
 import { formatRelative } from '@/lib/utils'
 
 const STATUS_LABEL: Record<PhoneCallStatus, string> = {
@@ -17,12 +18,19 @@ const STATUS_LABEL: Record<PhoneCallStatus, string> = {
   failed: 'Failed',
 }
 
+function callName(call: PhoneCallRow, used: UsedScript | undefined): string {
+  if (call.role_track !== 'general') return BUILT_IN_CALLS.find((b) => b.id === call.role_track)?.en ?? 'Call'
+  return used ? `${used.name}, version ${used.versionNumber}` : 'Job script'
+}
+
 export default function PhoneCallPanel({
   candidateId,
   applicationId,
   phone,
   calls,
   notReady,
+  scripts,
+  usedScripts,
 }: {
   candidateId: string
   applicationId: string | null
@@ -30,12 +38,18 @@ export default function PhoneCallPanel({
   calls: PhoneCallRow[]
   /** Why calls are switched off, or null when they work. */
   notReady: string | null
+  scripts: LiveScript[]
+  usedScripts: Record<string, UsedScript>
 }) {
   const router = useRouter()
-  const [roleTrack, setRoleTrack] = useState<BpoRoleId>('bpo_sales')
+  // A built-in call, or the id of a script version.
+  const [choice, setChoice] = useState('bpo_sales')
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const script = scripts.find((s) => s.versionId === choice)
+  // A script that was switched off meanwhile leaves the list.
+  const builtIn = BUILT_IN_CALLS.find((b) => b.id === choice) ?? BUILT_IN_CALLS[0]
   const running = calls.some((c) => c.status === 'calling' || c.status === 'saving')
 
   async function post(key: string, url: string, body?: unknown) {
@@ -73,10 +87,12 @@ export default function PhoneCallPanel({
         <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{notReady}</p>
       ) : confirming ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-slate-700">Call {phone} now?</span>
+          <span className="text-slate-700">Call {phone} now with the questions for {script ? script.nameEn : builtIn.en}?</span>
           <button
             type="button" disabled={busy !== null} className="btn-primary text-xs"
-            onClick={() => void post('start', '/api/calls', { candidateId, applicationId, roleTrack })}
+            onClick={() => void post('start', '/api/calls', {
+              candidateId, applicationId, ...(script ? { scriptVersionId: script.versionId } : { roleTrack: builtIn.id }),
+            })}
           >
             {busy === 'start' && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Yes, call
           </button>
@@ -85,11 +101,11 @@ export default function PhoneCallPanel({
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <select
-            aria-label="Role for the call" value={roleTrack} className="input w-auto text-sm"
-            onChange={(e) => setRoleTrack(e.target.value as BpoRoleId)}
+            aria-label="Questions for the call" value={script ? choice : builtIn.id} className="input w-auto text-sm"
+            onChange={(e) => setChoice(e.target.value)}
           >
-            <option value="bpo_sales">Sales</option>
-            <option value="bpo_support">Customer support</option>
+            {BUILT_IN_CALLS.map((b) => <option key={b.id} value={b.id}>{b.en}</option>)}
+            {scripts.map((s) => <option key={s.versionId} value={s.versionId}>{s.nameEn}</option>)}
           </select>
           <button type="button" disabled={running} onClick={() => setConfirming(true)} className="btn-primary text-xs">
             <PhoneCall className="h-3.5 w-3.5" /> Call with AI
@@ -109,7 +125,7 @@ export default function PhoneCallPanel({
                   {c.trigger_source === 'auto' && <span className="badge ml-2 bg-sky-50 text-sky-800">Automatic</span>}
                 </p>
                 <p className="text-xs text-slate-500">
-                  {formatRelative(c.created_at)}{c.error_text ? ` · ${c.error_text}` : ''}
+                  {callName(c, usedScripts[c.id])} · {formatRelative(c.created_at)}{c.error_text ? ` · ${c.error_text}` : ''}
                 </p>
               </div>
               {(c.status === 'calling' || c.status === 'saving') && !notReady && (

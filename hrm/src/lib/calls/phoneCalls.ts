@@ -39,9 +39,10 @@ import {
   sniffAudio,
 } from '@/lib/screening/audioSniff'
 import { PHONE_QUESTION_SET_VERSION, PHONE_TASK_KEY } from '@/lib/screening/voiceQuestions'
-import type { BpoRoleId } from '@/lib/screening/voiceRubrics'
 import { runVoiceSessionEvaluation } from '@/lib/screening/voiceSessionServer'
-import { buildCallAssistant, CALL_MAX_SECONDS } from './callScript'
+import { buildCallAssistant, CALL_MAX_SECONDS, toSpokenScript, type CallPlan } from './callScript'
+import type { CallRoleTrack } from './callScripts'
+import { loadScriptVersion } from './callScriptServer'
 
 const MINUTE_MS = 60_000
 const DAY_MS = 24 * 60 * MINUTE_MS
@@ -60,7 +61,7 @@ export interface PhoneCallRow {
   id: string
   candidate_id: string
   application_id: string | null
-  role_track: BpoRoleId
+  role_track: CallRoleTrack
   session_id: string | null
   provider_call_id: string | null
   status: PhoneCallStatus
@@ -71,6 +72,8 @@ export interface PhoneCallRow {
   created_at: string
   /** Missing while migration 017 is not applied. */
   trigger_source?: 'hr' | 'auto'
+  /** Missing while migration 019 is not applied. */
+  script_version_id?: string | null
 }
 
 // All columns, so the same query works before and after migration 017.
@@ -90,6 +93,7 @@ export type CallRefusal =
   | 'switched_off'
   | 'request_not_ready'
   | 'number_changed'
+  | 'script_unavailable'
   | 'error'
   | 'provider_refused'
   /** The phone may be ringing. */
@@ -100,10 +104,18 @@ export type StartCallResult = { ok: true; id: string } | Refused
 
 const refuse = (status: number, code: CallRefusal, error: string): Refused => ({ ok: false, status, error, code })
 
+const SCRIPT_UNAVAILABLE = refuse(
+  409,
+  'script_unavailable',
+  'This call script was changed or switched off. Reload the page and choose again.'
+)
+
 interface NewCall {
   candidateId: string
   applicationId: string | null
-  roleTrack: BpoRoleId
+  roleTrack: CallRoleTrack
+  /** Set for a call with one of HR's scripts, and only then. */
+  scriptVersionId: string | null
   phoneE164: string
   /** Null for an automatic call: nobody clicked. */
   createdBy: string | null
@@ -127,8 +139,12 @@ async function reserveCall(
     p_created_by: call.createdBy,
     p_auto_call_request_id: call.autoCallRequestId,
     p_company_id: ASSORTED_COMPANY_ID,
+    // Before 019 the function does not know this one, so sales and support
+    // calls leave it out.
+    ...(call.scriptVersionId ? { p_script_version_id: call.scriptVersionId } : {}),
   })
   if (isMissingFunction(error)) {
+    if (call.scriptVersionId) return refuse(503, 'not_set_up', 'Job call scripts need migration 019 first.')
     return call.triggerSource === 'hr'
       ? reserveBefore017(serviceSupabase, call, dailyCallCap, now)
       : refuse(503, 'not_set_up', 'Automatic calls need migration 017 first.')
@@ -145,6 +161,8 @@ async function reserveCall(
       return refuse(429, 'weekly_limit', `This phone number was already called ${MAX_CALLS_PER_WEEK} times in 7 days.`)
     case 'live_call':
       return refuse(409, 'live_call', 'A call to this phone number is already running.')
+    case 'script_unavailable':
+      return SCRIPT_UNAVAILABLE
     case 'switched_off':
     case 'request_not_ready':
     case 'number_changed':
@@ -213,7 +231,9 @@ export async function startScreeningCall(
   params: {
     candidateId: string
     applicationId: string | null
-    roleTrack: BpoRoleId
+    roleTrack: CallRoleTrack
+    /** The approved version to use, when roleTrack is `general`. */
+    scriptVersionId?: string | null
     /** Null for an automatic call. */
     createdBy: string | null
     /** Set for an automatic call: the applicant's confirmed request. */
@@ -256,6 +276,17 @@ export async function startScreeningCall(
   const hours = checkCallingHoursPkt(company.channelSettings, now)
   if (!hours.withinHours) return refuse(409, 'outside_hours', `No calls now. ${hours.warning}`)
 
+  let plan: CallPlan
+  if (params.roleTrack === 'general') {
+    const script = params.scriptVersionId ? await loadScriptVersion(serviceSupabase, params.scriptVersionId) : null
+    // Only a first look. The database decides under its lock, and the text of
+    // an approved version cannot change after this.
+    if (script?.status !== 'approved') return SCRIPT_UNAVAILABLE
+    plan = { roleTrack: 'general', script: toSpokenScript(script) }
+  } else {
+    plan = { roleTrack: params.roleTrack }
+  }
+
   // Saved before dialling, so a call can never exist without a record.
   const reserved = await reserveCall(
     serviceSupabase,
@@ -263,6 +294,7 @@ export async function startScreeningCall(
       candidateId: candidate.id,
       applicationId: params.applicationId,
       roleTrack: params.roleTrack,
+      scriptVersionId: params.roleTrack === 'general' ? (params.scriptVersionId ?? null) : null,
       phoneE164: candidate.phone_e164,
       createdBy: params.createdBy,
       triggerSource: isAuto ? 'auto' : 'hr',
@@ -278,7 +310,7 @@ export async function startScreeningCall(
     const providerCallId = await startPhoneCall({
       phoneCallId: id,
       to: candidate.phone_e164,
-      assistant: buildCallAssistant({ firstName: candidate.first_name, roleTrack: params.roleTrack }),
+      assistant: buildCallAssistant({ firstName: candidate.first_name, ...plan }),
     })
     const { error } = await serviceSupabase.from('phone_calls').update({ provider_call_id: providerCallId }).eq('id', id)
     if (error) console.error('[phone-call] Could not save the provider id', { id, error: error.message })
@@ -367,6 +399,7 @@ async function saveConversation(
       status: 'started',
       started_at: call.created_at,
       invited_by: call.created_by,
+      ...(call.script_version_id ? { script_version_id: call.script_version_id } : {}),
     },
     { onConflict: 'id', ignoreDuplicates: true }
   )

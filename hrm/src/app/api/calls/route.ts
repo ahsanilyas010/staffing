@@ -4,11 +4,14 @@ import { requireHrAccess } from '@/lib/auth/guards'
 import { startScreeningCall } from '@/lib/calls/phoneCalls'
 import { createServiceClient } from '@/lib/supabase/service'
 
-const CallSchema = z.object({
+const Target = {
   candidateId: z.string().uuid(),
   applicationId: z.string().uuid().nullable().optional(),
-  roleTrack: z.enum(['bpo_sales', 'bpo_support']),
-})
+}
+const CallSchema = z.union([
+  z.strictObject({ ...Target, roleTrack: z.enum(['bpo_sales', 'bpo_support']) }),
+  z.strictObject({ ...Target, scriptVersionId: z.string().uuid() }),
+])
 
 export async function POST(request: NextRequest) {
   const auth = await requireHrAccess('write')
@@ -20,7 +23,9 @@ export async function POST(request: NextRequest) {
   const result = await startScreeningCall(createServiceClient(), {
     candidateId: parsed.data.candidateId,
     applicationId: parsed.data.applicationId ?? null,
-    roleTrack: parsed.data.roleTrack,
+    ...('scriptVersionId' in parsed.data
+      ? { roleTrack: 'general', scriptVersionId: parsed.data.scriptVersionId }
+      : { roleTrack: parsed.data.roleTrack }),
     createdBy: auth.user.id,
   })
   return result.ok

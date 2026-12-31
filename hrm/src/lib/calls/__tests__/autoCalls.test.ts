@@ -236,7 +236,7 @@ describe('the link page', () => {
     const link = linkOut()
     const db = setup({ tables: { auto_call_requests: [link.row] } })
     const before = structuredClone(link.row)
-    expect(await loadConfirmPage(db.client, link.token, NOW)).toEqual({ firstName: 'Test', lastDigits: '67' })
+    expect(await loadConfirmPage(db.client, link.token, NOW)).toEqual({ firstName: 'Test', lastDigits: '67', jobs: [] })
     expect(request(db)).toEqual(before)
     expect(vapi).not.toHaveBeenCalled()
   })

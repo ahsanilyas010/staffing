@@ -20,17 +20,19 @@ export default async function DashboardLayout({ children }: { children: React.Re
   if (!hrUser) redirect('/client')
 
   // Badge on "Client Requirements": leads nobody has picked up yet
-  const [{ count: newRequirements }, showOffers] = await Promise.all([
+  const [{ count: newRequirements }, showOffers, showScripts] = await Promise.all([
     supabase.from('client_requirements').select('id', { count: 'exact', head: true }).eq('status', 'new'),
     // An error means that migration 018 is not applied. Not a `head` request:
     // that one gets no error for a missing table.
     hasHrLevel(hrUser.role, 'offers') &&
       supabase.from('offers').select('id').limit(1).then(({ error }) => !error),
+    // The same for migration 019.
+    supabase.from('call_scripts').select('id').limit(1).then(({ error }) => !error),
   ])
 
   return (
     <div className="flex min-h-screen">
-      <Sidebar user={hrUser} badges={{ '/requirements': newRequirements ?? 0 }} showOffers={showOffers} />
+      <Sidebar user={hrUser} badges={{ '/requirements': newRequirements ?? 0 }} showOffers={showOffers} showScripts={showScripts} />
       <main className="flex-1 min-w-0 p-6 lg:p-8">{children}</main>
     </div>
   )

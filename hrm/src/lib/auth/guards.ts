@@ -8,14 +8,16 @@ export type HrRole = 'admin' | 'recruiter' | 'hiring_manager' | 'viewer'
 //   read  = is_hr_user()   (any HR role, viewers included)
 //   write = hr_can_write() (admin, recruiter, hiring_manager)
 //   admin = is_hr_admin()
+//   scripts = writes drafts of call scripts (admin, recruiter)
 //   offers = can_manage_offers() (admin, recruiter): salaries and documents
-export type HrLevel = 'read' | 'write' | 'admin' | 'offers'
+export type HrLevel = 'read' | 'write' | 'admin' | 'offers' | 'scripts'
 
 const ALLOWED: Record<HrLevel, readonly HrRole[]> = {
   read: ['admin', 'recruiter', 'hiring_manager', 'viewer'],
   write: ['admin', 'recruiter', 'hiring_manager'],
   admin: ['admin'],
   offers: ['admin', 'recruiter'],
+  scripts: ['admin', 'recruiter'],
 }
 
 export function hasHrLevel(role: string | null | undefined, level: HrLevel): boolean {
