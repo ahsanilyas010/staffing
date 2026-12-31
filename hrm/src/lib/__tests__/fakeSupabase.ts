@@ -19,6 +19,8 @@ export interface FakeSupabaseOptions {
   files?: Record<string, FakeFile>
   /** Return an error to make that table operation fail. */
   failOn?: (table: string, op: Operation) => DbError | null
+  /** Return an error to refuse a new row, like a unique index or a trigger. */
+  refuseInsert?: (table: string, row: Row, existing: Row[]) => DbError | null
   failRemove?: boolean
   failUpload?: boolean
   /** Database functions by name; each may change the tables. */
@@ -46,7 +48,8 @@ class FakeQuery implements PromiseLike<{ data: unknown; error: DbError | null; c
     private readonly tables: Record<string, Row[]>,
     private readonly table: string,
     private readonly failOn: FakeSupabaseOptions['failOn'],
-    private readonly nextId: () => string
+    private readonly nextId: () => string,
+    private readonly refuseInsert: FakeSupabaseOptions['refuseInsert']
   ) {}
 
   select(_columns?: string, opts?: { count?: string; head?: boolean }) {
@@ -145,6 +148,10 @@ class FakeQuery implements PromiseLike<{ data: unknown; error: DbError | null; c
     let result: Row[] = []
 
     if (this.op === 'insert') {
+      for (const row of this.payload) {
+        const refused = this.refuseInsert?.(this.table, row, rows)
+        if (refused) return { data: null, error: refused, count: null }
+      }
       result = this.payload.map((r) => ({ id: this.nextId(), ...r }))
       rows.push(...result)
     } else if (this.op === 'upsert') {
@@ -206,7 +213,7 @@ export function createFakeSupabase(opts: FakeSupabaseOptions = {}) {
 
   const client = {
     from: (table: string) =>
-      new FakeQuery(tables, table, opts.failOn, () => `fake-${++seq}`),
+      new FakeQuery(tables, table, opts.failOn, () => `fake-${++seq}`, opts.refuseInsert),
     rpc: async (name: string, args: Row) => {
       const fn = opts.rpc?.[name]
       return fn

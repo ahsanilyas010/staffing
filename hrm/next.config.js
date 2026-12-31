@@ -17,6 +17,15 @@ const nextConfig = {
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
         ],
       },
+      // The link that starts an AI call: send its address nowhere, store it nowhere.
+      ...['/confirm-call/:path*', '/api/confirm-call/:path*'].map((source) => ({
+        source,
+        headers: [
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'Cache-Control', value: 'private, no-store, no-cache, max-age=0, must-revalidate' },
+          { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        ],
+      })),
     ]
   },
   // pdf-parse v2 bundles pdfjs-dist / @napi-rs/canvas which must stay external on Vercel

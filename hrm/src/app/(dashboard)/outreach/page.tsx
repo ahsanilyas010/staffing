@@ -2,9 +2,13 @@ import { createClient } from '@/lib/supabase/server'
 import {
   ASSORTED_COMPANY_ID,
   loadCompanyConfig,
+  loadCompanyConfigStrict,
 } from '@/lib/company/defaultCompany'
 import { loadUsageEvents, summarizeUsageEvents } from '@/lib/metering/usageLedger'
 import { isOptedOutContact, loadOptedOutContacts } from '@/lib/outreach/optOut'
+import { isProduction, missingAutoCallSettings } from '@/lib/calls/autoCallChecks'
+import { isMissingTable } from '@/lib/supabase/missingTable'
+import { AUTO_CALL_REQUEST_COLUMNS, type AutoCallRequestItem, type AutoCallsState } from '@/lib/calls/autoCallLabels'
 import LoadError from '@/components/LoadError'
 import OutreachDashboard, { type OutreachTaskItem } from '@/components/OutreachDashboard'
 
@@ -49,11 +53,12 @@ export default async function OutreachPage() {
         initialMonth={currentMonth}
         initialUsageSummary={summarizeUsageEvents([])}
         initialUsageFailed={false}
+        autoCalls={null}
       />
     )
   }
 
-  const [company, optedOut, { data: rawTasks, error: tasksError }, { data: usageRows }] = await Promise.all([
+  const [company, optedOut, { data: rawTasks, error: tasksError }, { data: usageRows }, strict, requests] = await Promise.all([
     loadCompanyConfig(supabase, ASSORTED_COMPANY_ID),
     loadOptedOutContacts(supabase),
     supabase
@@ -69,7 +74,28 @@ export default async function OutreachPage() {
       startIso: monthStartIso,
       endIso: monthEndIso,
     }),
+    loadCompanyConfigStrict(supabase, ASSORTED_COMPANY_ID),
+    supabase
+      .from('auto_call_requests')
+      .select(AUTO_CALL_REQUEST_COLUMNS)
+      .eq('company_id', ASSORTED_COMPANY_ID)
+      .order('created_at', { ascending: false })
+      .limit(100),
   ])
+
+  const autoCalls: AutoCallsState = {
+    unavailable: isMissingTable(requests.error)
+      ? 'Automatic calls are not ready yet: database migration 017 has to be applied first.'
+      : requests.error || !strict
+        ? 'The automatic call settings did not load. Reload the page.'
+        : null,
+    enabled: strict?.autoCalls.enabled ?? false,
+    since: strict?.autoCalls.since ?? null,
+    dailyCap: strict?.autoCalls.dailyCap ?? 0,
+    missing: strict ? missingAutoCallSettings(strict.channelSettings) : [],
+    isLiveSite: isProduction(),
+    requests: (requests.data ?? []) as unknown as AutoCallRequestItem[],
+  }
 
   const tasks: OutreachTaskItem[] = (rawTasks ?? []).map((t) => {
     const cand = Array.isArray(t.candidates) ? t.candidates[0] : t.candidates
@@ -112,6 +138,7 @@ export default async function OutreachPage() {
         initialMonth={currentMonth}
         initialUsageSummary={summarizeUsageEvents(usageRows ?? [])}
         initialUsageFailed={!usageRows}
+        autoCalls={autoCalls}
       />
     </div>
   )

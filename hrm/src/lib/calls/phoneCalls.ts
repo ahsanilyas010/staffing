@@ -11,8 +11,13 @@
 
 import { randomBytes, randomUUID } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { ASSORTED_COMPANY_ID, checkCallingHoursPkt, loadCompanyConfig } from '@/lib/company/defaultCompany'
-import { isMissingTable } from '@/lib/supabase/missingTable'
+import {
+  ASSORTED_COMPANY_ID,
+  checkCallingHoursPkt,
+  loadCompanyConfig,
+  loadCompanyConfigStrict,
+} from '@/lib/company/defaultCompany'
+import { isMissingFunction, isMissingTable } from '@/lib/supabase/missingTable'
 import { recordUsageEvent } from '@/lib/metering/usageLedger'
 import { checkCandidateOptOut } from '@/lib/outreach/optOut'
 import { isPakistanMobile } from '@/lib/phone'
@@ -64,54 +69,101 @@ export interface PhoneCallRow {
   error_text: string | null
   created_by: string | null
   created_at: string
+  /** Missing while migration 017 is not applied. */
+  trigger_source?: 'hr' | 'auto'
 }
 
-export const PHONE_CALL_COLUMNS =
-  'id, candidate_id, application_id, role_track, session_id, provider_call_id, status, saving_since, duration_seconds, error_text, created_by, created_at'
+// All columns, so the same query works before and after migration 017.
+export const PHONE_CALL_COLUMNS = '*'
 
-export type StartCallResult = { ok: true; id: string } | { ok: false; status: number; error: string }
+/** Why a call was not started, for code that has to decide what happens next. */
+export type CallRefusal =
+  | 'not_set_up'
+  | 'not_found'
+  | 'not_mobile'
+  | 'opted_out'
+  | 'outside_hours'
+  | 'daily_limit'
+  | 'auto_daily_limit'
+  | 'weekly_limit'
+  | 'live_call'
+  | 'switched_off'
+  | 'request_not_ready'
+  | 'number_changed'
+  | 'error'
+  | 'provider_refused'
+  /** The phone may be ringing. */
+  | 'unconfirmed'
 
-const refuse = (status: number, error: string): StartCallResult => ({ ok: false, status, error })
+type Refused = { ok: false; status: number; error: string; code: CallRefusal }
+export type StartCallResult = { ok: true; id: string } | Refused
 
-export async function startScreeningCall(
+const refuse = (status: number, code: CallRefusal, error: string): Refused => ({ ok: false, status, error, code })
+
+interface NewCall {
+  candidateId: string
+  applicationId: string | null
+  roleTrack: BpoRoleId
+  phoneE164: string
+  /** Null for an automatic call: nobody clicked. */
+  createdBy: string | null
+  triggerSource: 'hr' | 'auto'
+  autoCallRequestId: string | null
+}
+
+/** Checks the limits and saves the call in one step, before anything is dialled. */
+async function reserveCall(
   serviceSupabase: SupabaseClient,
-  params: {
-    candidateId: string
-    applicationId: string | null
-    roleTrack: BpoRoleId
-    createdBy: string
-    now?: Date
-  }
+  call: NewCall,
+  dailyCallCap: number,
+  now: Date
 ): Promise<StartCallResult> {
-  const now = params.now ?? new Date()
-  const missing = missingPhoneCallSettings()
-  if (missing.length > 0) return refuse(503, `AI calls are not set up yet. Missing in Vercel: ${missing.join(', ')}.`)
-
-  const { data: candidate } = await serviceSupabase
-    .from('candidates')
-    .select('id, first_name, email, phone_e164')
-    .eq('id', params.candidateId)
-    .maybeSingle()
-  if (!candidate) return refuse(404, 'Candidate not found')
-  // Phone numbers come from a public form. A foreign or premium number could
-  // make each call expensive.
-  if (!isPakistanMobile(candidate.phone_e164)) {
-    return refuse(400, 'AI calls only go to Pakistani mobile numbers. Please check the phone number.')
-  }
-
-  const optOut = await checkCandidateOptOut(serviceSupabase, {
-    candidateId: candidate.id,
-    phoneE164: candidate.phone_e164,
-    email: candidate.email,
+  const { data, error } = await serviceSupabase.rpc('reserve_phone_call', {
+    p_candidate_id: call.candidateId,
+    p_application_id: call.applicationId,
+    p_role_track: call.roleTrack,
+    p_phone_e164: call.phoneE164,
+    p_trigger_source: call.triggerSource,
+    p_created_by: call.createdBy,
+    p_auto_call_request_id: call.autoCallRequestId,
+    p_company_id: ASSORTED_COMPANY_ID,
   })
-  if (optOut.missingTables || optOut.optedOut || optOut.channelsBlocked.includes('voice')) {
-    return refuse(409, `Do not call this candidate. ${optOut.reason ?? ''}`.trim())
+  if (isMissingFunction(error)) {
+    return call.triggerSource === 'hr'
+      ? reserveBefore017(serviceSupabase, call, dailyCallCap, now)
+      : refuse(503, 'not_set_up', 'Automatic calls need migration 017 first.')
   }
+  if (error) return refuse(500, 'error', 'Could not check the call limits.')
+  if (typeof data?.id === 'string') return { ok: true, id: data.id }
 
-  const { channelSettings } = await loadCompanyConfig(serviceSupabase)
-  const hours = checkCallingHoursPkt(channelSettings, now)
-  if (!hours.withinHours) return refuse(409, `No calls now. ${hours.warning}`)
+  switch (data?.reason) {
+    case 'daily_limit':
+      return refuse(429, 'daily_limit', `Today's limit of ${dailyCallCap} AI calls is reached.`)
+    case 'auto_daily_limit':
+      return refuse(429, 'auto_daily_limit', "Today's limit of automatic calls is reached.")
+    case 'weekly_limit':
+      return refuse(429, 'weekly_limit', `This phone number was already called ${MAX_CALLS_PER_WEEK} times in 7 days.`)
+    case 'live_call':
+      return refuse(409, 'live_call', 'A call to this phone number is already running.')
+    case 'switched_off':
+    case 'request_not_ready':
+    case 'number_changed':
+      return refuse(409, data.reason, 'This automatic call is no longer allowed.')
+    default:
+      return refuse(500, 'error', 'Could not start the call.')
+  }
+}
 
+/**
+ * HR's calls while migration 017 is not applied: the limits as they were, per
+ * candidate and without a lock. Delete this once 017 is on production.
+ */
+async function reserveBefore017(
+  serviceSupabase: SupabaseClient,
+  call: NewCall,
+  dailyCallCap: number,
+  now: Date
+): Promise<StartCallResult> {
   const startOfDay = new Date(now)
   startOfDay.setUTCHours(0, 0, 0, 0) // 5 AM in Pakistan, before any calling hours
   const [today, week] = await Promise.all([
@@ -123,39 +175,104 @@ export async function startScreeningCall(
     serviceSupabase
       .from('phone_calls')
       .select('id', { count: 'exact', head: true })
-      .eq('candidate_id', candidate.id)
+      .eq('candidate_id', call.candidateId)
       .gte('created_at', new Date(now.getTime() - 7 * DAY_MS).toISOString()),
   ])
   const countErr = today.error ?? week.error
   if (countErr) {
     return isMissingTable(countErr)
-      ? refuse(503, 'AI calls need migration 016 first.')
-      : refuse(500, 'Could not check the call limits.')
+      ? refuse(503, 'not_set_up', 'AI calls need migration 016 first.')
+      : refuse(500, 'error', 'Could not check the call limits.')
   }
-  if ((today.count ?? 0) >= channelSettings.dailyCallCap) {
-    return refuse(429, `Today's limit of ${channelSettings.dailyCallCap} AI calls is reached.`)
+  if ((today.count ?? 0) >= dailyCallCap) {
+    return refuse(429, 'daily_limit', `Today's limit of ${dailyCallCap} AI calls is reached.`)
   }
   if ((week.count ?? 0) >= MAX_CALLS_PER_WEEK) {
-    return refuse(429, `This candidate was already called ${MAX_CALLS_PER_WEEK} times in 7 days.`)
+    return refuse(429, 'weekly_limit', `This candidate was already called ${MAX_CALLS_PER_WEEK} times in 7 days.`)
   }
 
-  // Saved before dialling, so a call can never exist without a record.
   const id = randomUUID()
-  const { error: insertErr } = await serviceSupabase.from('phone_calls').insert({
+  const { error } = await serviceSupabase.from('phone_calls').insert({
     id,
     company_id: ASSORTED_COMPANY_ID,
-    candidate_id: candidate.id,
-    application_id: params.applicationId,
-    role_track: params.roleTrack,
+    candidate_id: call.candidateId,
+    application_id: call.applicationId,
+    role_track: call.roleTrack,
     status: 'calling',
-    created_by: params.createdBy,
+    created_by: call.createdBy,
     created_at: now.toISOString(),
   })
-  if (insertErr) {
-    return insertErr.code === '23505'
-      ? refuse(409, 'A call to this candidate is already running.')
-      : refuse(500, 'Could not start the call.')
+  if (!error) return { ok: true, id }
+  return error.code === '23505'
+    ? refuse(409, 'live_call', 'A call to this candidate is already running.')
+    : refuse(500, 'error', 'Could not start the call.')
+}
+
+export async function startScreeningCall(
+  serviceSupabase: SupabaseClient,
+  params: {
+    candidateId: string
+    applicationId: string | null
+    roleTrack: BpoRoleId
+    /** Null for an automatic call. */
+    createdBy: string | null
+    /** Set for an automatic call: the applicant's confirmed request. */
+    autoCallRequestId?: string
+    now?: Date
   }
+): Promise<StartCallResult> {
+  const now = params.now ?? new Date()
+  const isAuto = params.autoCallRequestId !== undefined
+  const missing = missingPhoneCallSettings()
+  if (missing.length > 0) {
+    return refuse(503, 'not_set_up', `AI calls are not set up yet. Missing in Vercel: ${missing.join(', ')}.`)
+  }
+
+  const { data: candidate } = await serviceSupabase
+    .from('candidates')
+    .select('id, first_name, email, phone_e164')
+    .eq('id', params.candidateId)
+    .maybeSingle()
+  if (!candidate) return refuse(404, 'not_found', 'Candidate not found')
+  // Phone numbers come from a public form. A foreign or premium number could
+  // make each call expensive.
+  if (!isPakistanMobile(candidate.phone_e164)) {
+    return refuse(400, 'not_mobile', 'AI calls only go to Pakistani mobile numbers. Please check the phone number.')
+  }
+
+  const optOut = await checkCandidateOptOut(serviceSupabase, {
+    candidateId: candidate.id,
+    phoneE164: candidate.phone_e164,
+    email: candidate.email,
+  })
+  if (optOut.missingTables || optOut.optedOut || optOut.channelsBlocked.includes('voice')) {
+    // Without a record the list could not be read: refused, but not for good.
+    const code = optOut.records.length > 0 ? 'opted_out' : 'error'
+    return refuse(409, code, `Do not call this candidate. ${optOut.reason ?? ''}`.trim())
+  }
+
+  const company = isAuto ? await loadCompanyConfigStrict(serviceSupabase) : await loadCompanyConfig(serviceSupabase)
+  if (!company) return refuse(500, 'error', 'Could not load the company settings.')
+  const hours = checkCallingHoursPkt(company.channelSettings, now)
+  if (!hours.withinHours) return refuse(409, 'outside_hours', `No calls now. ${hours.warning}`)
+
+  // Saved before dialling, so a call can never exist without a record.
+  const reserved = await reserveCall(
+    serviceSupabase,
+    {
+      candidateId: candidate.id,
+      applicationId: params.applicationId,
+      roleTrack: params.roleTrack,
+      phoneE164: candidate.phone_e164,
+      createdBy: params.createdBy,
+      triggerSource: isAuto ? 'auto' : 'hr',
+      autoCallRequestId: params.autoCallRequestId ?? null,
+    },
+    company.channelSettings.dailyCallCap,
+    now
+  )
+  if (!reserved.ok) return reserved
+  const { id } = reserved
 
   try {
     const providerCallId = await startPhoneCall({
@@ -167,15 +284,16 @@ export async function startScreeningCall(
     if (error) console.error('[phone-call] Could not save the provider id', { id, error: error.message })
     return { ok: true, id }
   } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err)
+    // Vapi may repeat the number in its answer. Keep it out of the log.
+    const reason = (err instanceof Error ? err.message : String(err)).replace(/\+?\d{9,}/g, '[number]')
     console.error('[phone-call] Starting failed', { id, reason })
     if (err instanceof CallRefusedError) {
       await finish(serviceSupabase, id, { status: 'failed', error_text: reason })
-      return refuse(502, `The call could not be made: ${reason}`)
+      return refuse(502, 'provider_refused', `The call could not be made: ${reason}`)
     }
     // The phone may be ringing. The row stays open, which also blocks a second
     // call; Vapi's report or the sweep settles it.
-    return refuse(502, 'We could not confirm that the call started. Please check again in 15 minutes before you call again.')
+    return refuse(502, 'unconfirmed', 'We could not confirm that the call started. Please check again in 15 minutes before you call again.')
   }
 }
 
