@@ -23,6 +23,11 @@ HR), so nothing is lost.
 | `interview_confirmed` | `TWILIO_WA_TEMPLATE_INTERVIEW_CONFIRMED` | A time was booked or changed |
 | `interview_reminder` | `TWILIO_WA_TEMPLATE_INTERVIEW_REMINDER` | Before the interview (once) |
 | `interview_cancelled` | `TWILIO_WA_TEMPLATE_INTERVIEW_CANCELLED` | HR cancelled the interview |
+| `auto_call_confirm` | `TWILIO_WA_TEMPLATE_AUTO_CALL_CONFIRM` | Someone applied on the website and automatic calls are on (once) |
+
+`auto_call_confirm` is different: its link proves that the phone number belongs
+to the applicant. Without an approved template it goes by SMS only, never by
+email or as a task for HR.
 
 ## Texts
 
@@ -65,6 +70,13 @@ template may not start or end with a placeholder.
 > Hi {{1}}, we are sorry, your interview with Assorted Staffing on {{2}},
 > Pakistan time, is cancelled. Please do not travel for it. We will contact you
 > about a new time. To stop these messages, open {{opt_out_url}} at any time.
+
+**auto_call_confirm**
+
+> Hi {{1}}, thank you for applying to Assorted Staffing. If you applied for a
+> sales or customer support job, you can take a short AI phone screening. It
+> takes about four minutes. Open this link to agree and start: {{2}} To stop
+> these messages, open {{opt_out_url}} at any time.
 
 Not tested with a real WhatsApp sender yet, because no Twilio account is
 connected. Sources: Twilio's

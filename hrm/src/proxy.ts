@@ -16,6 +16,7 @@ const PUBLIC_PATHS = [
   '/timesheet',
   '/screen',
   '/opt-out',
+  '/confirm-call',
   '/api/forgot-password',
   '/api/apply',
   '/api/webhooks',
@@ -25,7 +26,9 @@ const PUBLIC_PATHS = [
   '/api/timesheet',
   '/api/screen',
   '/api/opt-out',
+  '/api/confirm-call',
   '/api/cron/reminders',
+  '/api/cron/auto-calls',
   '/api/cron/voice-retention',
   '/api/jobs/run',
 ]

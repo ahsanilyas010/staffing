@@ -106,6 +106,7 @@ export default function PhoneCallPanel({
                 <p className="text-slate-800">
                   {STATUS_LABEL[c.status]}
                   {c.status === 'completed' && c.duration_seconds !== null && `, ${Math.ceil(c.duration_seconds / 60)} min`}
+                  {c.trigger_source === 'auto' && <span className="badge ml-2 bg-sky-50 text-sky-800">Automatic</span>}
                 </p>
                 <p className="text-xs text-slate-500">
                   {formatRelative(c.created_at)}{c.error_text ? ` · ${c.error_text}` : ''}

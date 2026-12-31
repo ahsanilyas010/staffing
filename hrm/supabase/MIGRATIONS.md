@@ -36,6 +36,7 @@ and 015 as run on 2026-12-22 from the same computer, after a backup in
 | `migrations/014b_storage_screening_audio.sql` | Applied 2026-12-22 | Build plan Step 4. Private `screening-audio` bucket (5 MB limit, audio MIME types only, zero anon policies). Checked after: the bucket is private, with 3 policies, all for signed-in users. |
 | `migrations/015_companies_and_outreach.sql` | Applied 2026-12-22 | Build plan Step 5. Creates its own 5 tables only (`companies` seeded with Assorted Staffing, `candidate_opt_outs` backfilled from Do Not Contact tags, `outreach_messages`, `hr_outreach_tasks`, and split-currency idempotent `usage_events`). Does not alter `011` or `014` (Step 6a adds `company_id` to all pre-015 tables together). Depends only on 001–008 + 010. Checked after with `checks/006_verify_015.sql`: 1 company, 0 opt-outs (no candidate had the Do Not Contact tag), the other tables empty, the tag trigger enabled. All 18 tables that existed before are unchanged by row count and content hash. |
 | `migrations/016_interviews_and_phone_calls.sql` | **Not applied** | Rest of build plan Step 5. Adds `interview_slots`, `interview_bookings`, `phone_calls` and `book_interview_slot()`, two `reminded_at`/task-key changes on the Step 4 tables, and takes the unused UPDATE privilege away (see "Known differences"). Needs 014 and 015, not 009. Changes no existing row. See "Applying 016". |
+| `migrations/017_auto_calls.sql` | **Not applied** | Automatic AI screening calls, off by default. Adds three columns to `companies`, the table `auto_call_requests`, three columns and a unique index to `phone_calls`, and the functions `reserve_phone_call()` and `claim_auto_call_requests()`. Needs 010, 015 and 016, not 009. The only existing rows it changes are in `phone_calls`: it fills in the dialled number. See "Applying 017". |
 | `drafts/*.sql` | Not applied | Not migrations. See `drafts/README.md`. |
 
 When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
@@ -297,6 +298,39 @@ Tested on 2026-12-22 on a local PostgreSQL 16 database built from 001, 003 to
 008, 010 to 015: run twice without an error, check 007 all true, and 20 people
 booking one time with 3 places at the same moment gave exactly 3 bookings. Not
 tested: a copy of the production data.
+
+## Applying 017
+
+1. 016 must be applied first. Back up, and rehearse on a copy.
+2. Run `migrations/017_auto_calls.sql`, then `checks/008_verify_017.sql`. Every
+   row of the check must say `true`. The check only reads.
+3. The switch stays off. An admin turns it on under Outreach & Billing,
+   Automatic Calls, on the live site, once the settings are complete.
+
+The app works with and without 017, so the order of deploy and SQL does not
+matter. Without it HR's calls use the old limits per candidate, and automatic
+calls do nothing. With it, HR's calls also use the locked limits per number.
+
+If it fails because of the unique index `phone_calls_one_live_per_number`, two
+open calls have the same number. Wait until both are settled and run it again.
+
+Good to know:
+
+- Staging and previews use the live database. Automatic calls therefore only
+  run where Vercel sets `VERCEL_ENV` to `production`.
+- Deleting a candidate also deletes the record that their number got a link. If
+  that person applies again within 30 days they can get a second one.
+- Only applicants from the website form with consent get a link. CSV imports
+  and candidates that HR adds do not.
+
+To undo it, switch automatic calls off first, deploy an app version without
+them, then drop the two functions, the five triggers, the table and the columns.
+
+It was tested on a local PostgreSQL 16 database built from the files in this
+folder (production is 17), run twice, with made-up rows:
+`tests/017_auto_calls.sh` covers the locks, the limits, retries and who can read
+or write what. That script writes rows, so it only accepts a local database
+without candidates. Not tested on a copy of production.
 
 ## Before 009
 

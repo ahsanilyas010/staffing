@@ -15,20 +15,36 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { appUrl } from '@/lib/appUrl'
 import {
+  AUTO_CALL_TEMPLATE_KEY,
+  autoCallMessageText,
+  renewAutoCallLink,
+  stopAutoCallRequest,
+} from '@/lib/calls/autoCallChecks'
+import {
   ASSORTED_COMPANY_ID,
   checkCallingHoursPkt,
   loadCompanyConfig,
+  loadCompanyConfigStrict,
   resolveEffectiveChannels,
   type OutreachChannel,
 } from '@/lib/company/defaultCompany'
 import { recordUsageEvent } from '@/lib/metering/usageLedger'
-import { normalizePhone } from '@/lib/phone'
+import { isPakistanMobile, normalizePhone } from '@/lib/phone'
 import { sendEmail } from '@/lib/providers/email'
 import { sendSms } from '@/lib/providers/sms'
 import { sendWhatsAppTemplate } from '@/lib/providers/whatsapp'
 import { textToHtml } from '@/lib/security'
 import { appendOptOutFooter, checkCandidateOptOut, createOptOutToken } from './optOut'
 import { countSmsSegments } from './smsSegments'
+
+/**
+ * Messages whose link proves that a phone number belongs to the person. They go
+ * to that phone or nowhere: never by email, never through an HR task. Their link
+ * is not kept in the log either, so nobody else can open it. And because no
+ * person watches them being sent, calling hours and settings are strict.
+ */
+const PHONE_ONLY_TEMPLATE_KEYS: ReadonlySet<string> = new Set([AUTO_CALL_TEMPLATE_KEY])
+const PHONE_CHANNELS: ReadonlySet<OutreachChannel> = new Set<OutreachChannel>(['whatsapp', 'sms'])
 
 export interface ChannelAttempt {
   channel: OutreachChannel
@@ -63,6 +79,8 @@ export interface SendCandidateOutreachParams {
   /** Channels already attempted in an earlier async fallback hop. */
   skipChannels?: OutreachChannel[]
   parentMessageId?: string | null
+  /** Required for phone-only messages: send only if this is still the number. */
+  expectedPhoneE164?: string
   providers?: Partial<OutreachProviders>
   now?: Date
 }
@@ -89,15 +107,40 @@ function getWhatsAppTemplateSid(
   return process.env[envKey]?.trim() || null
 }
 
+function notSent(error: string, quietHoursWarning: string | null): SendCandidateOutreachResult {
+  return {
+    ok: false,
+    status: 'failed',
+    channel: null,
+    messageId: null,
+    taskId: null,
+    smsSegments: null,
+    quietHoursWarning,
+    attemptedChannels: [],
+    error,
+  }
+}
+
 export async function sendCandidateOutreach(
   supabase: SupabaseClient,
   params: SendCandidateOutreachParams
 ): Promise<SendCandidateOutreachResult> {
   const companyId = params.companyId ?? ASSORTED_COMPANY_ID
   const providers: OutreachProviders = { ...DEFAULT_PROVIDERS, ...params.providers }
-  const company = await loadCompanyConfig(supabase, companyId)
+  const phoneOnly = PHONE_ONLY_TEMPLATE_KEYS.has(params.templateKey)
+  const company = phoneOnly
+    ? await loadCompanyConfigStrict(supabase, companyId)
+    : await loadCompanyConfig(supabase, companyId)
+  if (!company) return notSent('Could not load the company settings.', null)
   const quietCheck = checkCallingHoursPkt(company.channelSettings, params.now)
-  const effectiveChannels = resolveEffectiveChannels(company.channelSettings)
+  if (phoneOnly && !quietCheck.withinHours) return notSent('Outside calling hours.', quietCheck.warning)
+  const effectiveChannels = resolveEffectiveChannels(company.channelSettings).filter(
+    (ch) => !phoneOnly || PHONE_CHANNELS.has(ch)
+  )
+  // What the log keeps of the message and its link.
+  const loggedLink = phoneOnly ? null : (params.actionUrl ?? null)
+  const loggedText = (text: string) =>
+    phoneOnly && params.actionUrl ? text.replaceAll(params.actionUrl, '[private link]') : text
   const skipSet = new Set<OutreachChannel>(params.skipChannels ?? [])
   const attempted: ChannelAttempt[] = []
 
@@ -126,6 +169,10 @@ export async function sendCandidateOutreach(
     (candidate.phone_e164 as string | null) ?? normalizePhone(candidate.phone as string | null)
   const candidateEmail = (candidate.email as string | null)?.trim() || null
   const candidateName = `${candidate.first_name ?? ''} ${candidate.last_name ?? ''}`.trim() || 'Candidate'
+
+  if (phoneOnly && (!isPakistanMobile(candidatePhone) || candidatePhone !== params.expectedPhoneE164)) {
+    return notSent('The phone number is not the one this message is for.', quietCheck.warning)
+  }
 
   // 2. Candidate opt-out ALWAYS wins (fail-closed if 015 is not applied yet!)
   const globalOpt = await checkCandidateOptOut(supabase, {
@@ -159,8 +206,8 @@ export async function sendCandidateOutreach(
         attempted_channels: [],
         template_key: params.templateKey,
         subject: params.subject,
-        body_text: params.bodyText,
-        action_url: params.actionUrl ?? null,
+        body_text: loggedText(params.bodyText),
+        action_url: loggedLink,
         status: 'opted_out',
         error_text: globalOpt.reason,
         parent_message_id: params.parentMessageId ?? null,
@@ -236,10 +283,10 @@ export async function sendCandidateOutreach(
         fallback_order: effectiveChannels,
         attempted_channels: attempted,
         template_key: params.templateKey,
-        template_vars: opts.templateVars ?? {},
+        template_vars: phoneOnly ? {} : (opts.templateVars ?? {}),
         subject: params.subject,
-        body_text: opts.bodyText,
-        action_url: params.actionUrl ?? null,
+        body_text: loggedText(opts.bodyText),
+        action_url: loggedLink,
         sms_segments: opts.smsSegments ?? null,
         opt_out_token_hash: opts.tokenHash,
         status: opts.status,
@@ -574,7 +621,7 @@ export async function sendCandidateOutreach(
             ? `Automated channels unavailable (${priorFailures}). Send manually via WhatsApp/Phone/Email.`
             : 'Send manually via WhatsApp, phone, or email and mark done.',
           draft_message: bodyWithOptOut,
-          action_url: params.actionUrl ?? null,
+          action_url: loggedLink,
           status: 'open',
           created_by: params.createdBy ?? null,
         })
@@ -610,8 +657,8 @@ export async function sendCandidateOutreach(
       attempted_channels: attempted,
       template_key: params.templateKey,
       subject: params.subject,
-      body_text: params.bodyText,
-      action_url: params.actionUrl ?? null,
+      body_text: loggedText(params.bodyText),
+      action_url: loggedLink,
       status: finalStatus,
       error_text: failReason.slice(0, 500),
       parent_message_id: params.parentMessageId ?? null,
@@ -761,10 +808,34 @@ export async function handleTwilioDeliveryStatus(
       return { handled: true, action: 'ignored' }
     }
 
+    const templateKey = msg.template_key as string
     const priorAttempts = Array.isArray(msg.attempted_channels)
       ? (msg.attempted_channels as ChannelAttempt[]).map((a) => a.channel)
       : []
     const skipChannels = Array.from(new Set<OutreachChannel>([...priorAttempts, channel]))
+
+    if (templateKey === AUTO_CALL_TEMPLATE_KEY) {
+      // Its link is not in the log, and everything may have changed since. So
+      // check again, and send a new link that replaces the undelivered one.
+      const candidateId = msg.candidate_id as string
+      const link = await renewAutoCallLink(serviceSupabase, candidateId)
+      if (!link) return { handled: true, action: 'status_updated' }
+      const fallbackResult = await sendCandidateOutreach(serviceSupabase, {
+        companyId: msg.company_id as string,
+        candidateId,
+        applicationId: (msg.application_id as string | null) ?? null,
+        templateKey,
+        subject: (msg.subject as string | null) ?? 'Your phone screening',
+        bodyText: autoCallMessageText(link.firstName, link.url),
+        actionUrl: link.url,
+        expectedPhoneE164: link.phoneE164,
+        skipChannels,
+        parentMessageId: msg.id as string,
+        providers: params.providers,
+      })
+      if (!fallbackResult.ok) await stopAutoCallRequest(serviceSupabase, link.requestId, 'link_not_delivered')
+      return { handled: true, action: 'fallback_triggered', fallbackResult }
+    }
 
     // Strip prior opt-out footer so fallback generates a fresh clean body + opt-out link
     const baseBody = String(msg.body_text ?? '').replace(/\n\nOpt out: https?:\/\/\S+$/, '')
@@ -773,7 +844,7 @@ export async function handleTwilioDeliveryStatus(
       companyId: msg.company_id as string,
       candidateId: msg.candidate_id as string,
       applicationId: (msg.application_id as string | null) ?? null,
-      templateKey: msg.template_key as string,
+      templateKey,
       templateVars: (msg.template_vars as Record<string, string> | null) ?? undefined,
       subject: (msg.subject as string | null) ?? 'Update from Assorted Staffing',
       bodyText: baseBody,

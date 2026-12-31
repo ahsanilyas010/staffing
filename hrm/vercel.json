@@ -14,5 +14,12 @@
       "path": "/api/cron/voice-retention",
       "schedule": "0 4 * * *"
     }
-  ]
+  ],
+  "schedules": {
+    "auto-calls": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/cron/auto-calls",
+      "requestMethod": "GET"
+    }
+  }
 }

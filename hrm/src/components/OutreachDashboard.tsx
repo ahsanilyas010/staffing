@@ -13,6 +13,7 @@ import {
   Download,
   ExternalLink,
   Loader2,
+  PhoneCall,
   Receipt,
   Save,
   Settings2,
@@ -27,6 +28,8 @@ import {
   type CompanyPricingSettings,
   type OutreachChannel,
 } from '@/lib/company/defaultCompany'
+import AutoCallsPanel from '@/components/AutoCallsPanel'
+import type { AutoCallsState } from '@/lib/calls/autoCallLabels'
 import {
   EVENT_TYPE_LABELS,
   type MonthlyUsageSummary,
@@ -64,6 +67,8 @@ interface Props {
   initialMonth: string
   initialUsageSummary: MonthlyUsageSummary
   initialUsageFailed: boolean
+  /** Null while migration 015 is not applied. */
+  autoCalls: AutoCallsState | null
 }
 
 const CHANNEL_LABELS: Record<OutreachChannel, { title: string; subtitle: string }> = {
@@ -93,11 +98,12 @@ export default function OutreachDashboard({
   initialMonth,
   initialUsageSummary,
   initialUsageFailed,
+  autoCalls,
 }: Props) {
   const isAdmin = hrRole === 'admin'
   const canWrite = hrRole === 'admin' || hrRole === 'recruiter' || hrRole === 'hiring_manager'
 
-  const [tab, setTab] = useState<'tasks' | 'channels' | 'billing'>('tasks')
+  const [tab, setTab] = useState<'tasks' | 'autoCalls' | 'channels' | 'billing'>('tasks')
 
   // Tasks state
   const [tasks, setTasks] = useState(initialTasks)
@@ -284,9 +290,10 @@ export default function OutreachDashboard({
           </p>
         </div>
 
-        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+        <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-0.5">
           {[
             { id: 'tasks' as const, label: `HR Tasks (${openTaskCount})`, icon: ClipboardList },
+            { id: 'autoCalls' as const, label: 'Automatic Calls', icon: PhoneCall },
             { id: 'channels' as const, label: 'Channel Settings', icon: Settings2 },
             { id: 'billing' as const, label: 'Usage & Billing', icon: Receipt },
           ].map(({ id, label, icon: Icon }) => (
@@ -444,6 +451,8 @@ export default function OutreachDashboard({
           </div>
         </div>
       )}
+
+      {tab === 'autoCalls' && autoCalls && <AutoCallsPanel state={autoCalls} isAdmin={isAdmin} />}
 
       {/* TAB 2: Per-Company Channel Settings & Fallback Order */}
       {tab === 'channels' && (

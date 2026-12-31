@@ -172,3 +172,35 @@ export async function loadCompanyConfig(
     pricingSettings: parsedPricing.success ? parsedPricing.data : DEFAULT_PRICING_SETTINGS,
   }
 }
+
+export interface StrictCompanyConfig extends CompanyConfig {
+  /** The switch from migration 017. Off while that file is not applied. */
+  autoCalls: { enabled: boolean; since: string | null; dailyCap: number }
+}
+
+/**
+ * For work that nobody watches. loadCompanyConfig() falls back to the defaults
+ * when something is wrong; this returns null, and the caller must then not act.
+ */
+export async function loadCompanyConfigStrict(
+  supabase: SupabaseClient,
+  companyId: string = ASSORTED_COMPANY_ID
+): Promise<StrictCompanyConfig | null> {
+  const { data, error } = await supabase.from('companies').select('*').eq('id', companyId).maybeSingle()
+  if (error || !data) return null
+  const channels = CompanyChannelSettingsSchema.safeParse(data.channel_settings)
+  const pricing = CompanyPricingSettingsSchema.safeParse(data.pricing_settings)
+  if (!channels.success || !pricing.success) return null
+  return {
+    id: data.id,
+    slug: data.slug,
+    name: data.name,
+    channelSettings: channels.data,
+    pricingSettings: pricing.data,
+    autoCalls: {
+      enabled: data.auto_calls_enabled === true && data.status === 'active',
+      since: data.auto_calls_since ?? null,
+      dailyCap: Number(data.auto_calls_daily_cap ?? 0),
+    },
+  }
+}

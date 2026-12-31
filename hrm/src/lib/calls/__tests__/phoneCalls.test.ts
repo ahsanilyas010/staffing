@@ -232,3 +232,32 @@ describe('after the call', () => {
     expect((await sweepPhoneCalls(justStarted.client, NOW.getTime() + 1000)).checked).toBe(0)
   })
 })
+
+describe("HR's own calls once migration 017 is applied", () => {
+  const setup = (answer: unknown) => {
+    const reserve = vi.fn((_args: Record<string, unknown>) => answer)
+    const db = createFakeSupabase({
+      tables: {
+        candidates: [{ id: 'c1', first_name: 'Test', email: 't@example.com', phone_e164: '+923001234567', tags: [] }],
+      },
+      rpc: { reserve_phone_call: reserve },
+    })
+    const start = () =>
+      startScreeningCall(db.client, { candidateId: 'c1', applicationId: 'a1', roleTrack: 'bpo_sales', createdBy: 'hr1', now: NOW })
+    return { reserve, start }
+  }
+
+  it('take their place in the database and dial', async () => {
+    const { reserve, start } = setup({ id: CALL })
+    expect(await start()).toEqual({ ok: true, id: CALL })
+    expect(reserve.mock.calls[0][0]).toMatchObject({
+      p_trigger_source: 'hr', p_created_by: 'hr1', p_auto_call_request_id: null, p_phone_e164: '+923001234567',
+    })
+    expect(methods()).toEqual(['POST'])
+  })
+
+  it.each(['daily_limit', 'weekly_limit', 'live_call', 'something new'])('dial nobody when the database says %s', async (reason) => {
+    expect((await setup({ reason }).start()).ok).toBe(false)
+    expect(methods()).toEqual([])
+  })
+})
