@@ -3,8 +3,10 @@
 -- Every row should say ok = true. No personal data in the output.
 -- ============================================================
 with f(name) as (
-  values ('public.reserve_phone_call(uuid, uuid, text, text, text, uuid, uuid, uuid)'),
-         ('public.claim_auto_call_requests(integer)')
+  -- By name: 019 replaces reserve_phone_call() by one with an extra parameter.
+  select p.oid::regprocedure::text from pg_proc p
+   where p.pronamespace = 'public'::regnamespace
+     and p.proname in ('reserve_phone_call', 'claim_auto_call_requests')
 )
 select 'automatic calls are switched off' as check_name,
        not exists (select 1 from public.companies where auto_calls_enabled) as ok
@@ -31,6 +33,8 @@ union all
 select 'only the server can run ' || split_part(f.name, '(', 1) || ' (' || r || ')',
        has_function_privilege(r, f.name, 'EXECUTE') = (r = 'service_role')
 from f, unnest(array['anon', 'authenticated', 'service_role']) r
+union all
+select 'both functions exist, once each', (select count(*) = 2 from f)
 union all
 select 'one live call per phone number',
        exists (select 1 from pg_indexes where schemaname = 'public'

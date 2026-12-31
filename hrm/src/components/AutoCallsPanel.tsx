@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Loader2, PhoneOff, Power } from 'lucide-react'
 import { AUTO_CALL_STATUS, stopReasonLabel, type AutoCallsState } from '@/lib/calls/autoCallLabels'
+import { BUILT_IN_CALLS } from '@/lib/calls/callScripts'
 import { formatRelative } from '@/lib/utils'
 
 export default function AutoCallsPanel({ state, isAdmin }: { state: AutoCallsState; isAdmin: boolean }) {
@@ -144,7 +145,7 @@ export default function AutoCallsPanel({ state, isAdmin }: { state: AutoCallsSta
                   <p className="text-slate-700">
                     {AUTO_CALL_STATUS[r.status]}
                     {r.status === 'stopped' && r.stop_reason ? `: ${stopReasonLabel(r.stop_reason)}` : ''}
-                    {r.role_track ? ` · ${r.role_track === 'bpo_sales' ? 'Sales' : 'Customer support'}` : ''}
+                    {r.role_track ? ` · ${BUILT_IN_CALLS.find((b) => b.id === r.role_track)?.en ?? r.script_label ?? 'Job script'}` : ''}
                     {r.attempts > 0 ? ` · ${r.attempts} ${r.attempts === 1 ? 'call' : 'calls'}` : ''}
                   </p>
                 </div>

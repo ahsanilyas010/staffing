@@ -13,6 +13,8 @@ import InterviewInviteButton from '@/components/InterviewInviteButton'
 import OfferPanel, { type OfferRow } from '@/components/OfferPanel'
 import PhoneCallPanel from '@/components/PhoneCallPanel'
 import VoiceInviteButton from '@/components/VoiceInviteButton'
+import type { LiveScript } from '@/lib/calls/callScripts'
+import type { UsedScript } from '@/lib/calls/callScriptServer'
 import type { PhoneCallRow } from '@/lib/calls/phoneCalls'
 import type { OptOutCheckResult } from '@/lib/outreach/optOut'
 import { safeExternalHttpUrl } from '@/lib/screening/textUtils'
@@ -34,6 +36,9 @@ interface Props {
   applications: ApplicationOption[]
   phoneCalls: PhoneCallRow[]
   callsNotReady: string | null
+  callScripts: LiveScript[]
+  /** By phone call id, for calls with one of HR's scripts. */
+  usedScripts: Record<string, UsedScript>
   /** Null for roles that may not see salaries. */
   offer: { applicationId: string | null; row: OfferRow | null; notReady: string | null; notLive: string | null } | null
   optOut: OptOutCheckResult
@@ -43,6 +48,7 @@ interface Props {
 
 export default function CandidateProfile({
   candidate: init, stages, notes: initNotes, cvUrl, applications, phoneCalls, callsNotReady,
+  callScripts, usedScripts,
   offer, optOut, canWrite, isAdmin,
 }: Props) {
   const router  = useRouter()
@@ -249,6 +255,8 @@ export default function CandidateProfile({
           phone={candidate.phone}
           calls={phoneCalls}
           notReady={callsNotReady}
+          scripts={callScripts}
+          usedScripts={usedScripts}
         />
       )}
 

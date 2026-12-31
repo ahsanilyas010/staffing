@@ -80,10 +80,10 @@ template may not start or end with a placeholder.
 
 **auto_call_confirm**
 
-> Hi {{1}}, thank you for applying to Assorted Staffing. If you applied for a
-> sales or customer support job, you can take a short AI phone screening. It
-> takes about four minutes. Open this link to agree and start: {{2}} To stop
-> these messages, open {{opt_out_url}} at any time.
+> Hi {{1}}, thank you for applying to Assorted Staffing. For some jobs you can
+> take a short AI phone screening. It takes about four minutes. Open this link
+> to see the jobs, agree and start: {{2}} To stop these messages, open
+> {{opt_out_url}} at any time.
 
 **offer_sent**
 

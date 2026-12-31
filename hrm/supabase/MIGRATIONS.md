@@ -38,6 +38,7 @@ and 015 as run on 2026-12-22 from the same computer, after a backup in
 | `migrations/016_interviews_and_phone_calls.sql` | **Not applied** | Rest of build plan Step 5. Adds `interview_slots`, `interview_bookings`, `phone_calls` and `book_interview_slot()`, two `reminded_at`/task-key changes on the Step 4 tables, and takes the unused UPDATE privilege away (see "Known differences"). Needs 014 and 015, not 009. Changes no existing row. See "Applying 016". |
 | `migrations/017_auto_calls.sql` | **Not applied** | Automatic AI screening calls, off by default. Adds three columns to `companies`, the table `auto_call_requests`, three columns and a unique index to `phone_calls`, and the functions `reserve_phone_call()` and `claim_auto_call_requests()`. Needs 010, 015 and 016, not 009. The only existing rows it changes are in `phone_calls`: it fills in the dialled number. See "Applying 017". |
 | `migrations/018_offers_onboarding.sql` | **Not applied** | Offers and onboarding. Adds the tables `offers`, `onboarding_cases`, `onboarding_items`, `employees`, `hr_file_opens` and `storage_deletions`, the private buckets `offers` and `onboarding`, and the functions `can_manage_offers()`, `respond_to_offer()`, `withdraw_offer()`, `submit_onboarding_item()`, `review_onboarding_item()`, `confirm_hire()`, `delete_offer_documents()` and `queue_file_deletion()`. Needs 001 to 008 and 010, not 009, 016 or 017. Changes no existing row. See "Applying 018". |
+| `migrations/019_call_scripts.sql` | **Not applied** | Job Call Questions. Adds the tables `call_scripts` and `call_script_versions`, the column `script_version_id` to `phone_calls`, `screening_sessions` and `auto_call_requests`, `question_results` to `call_evaluations`, the role `general`, and the functions `save_call_script_draft()` and `approve_call_script_version()`. Replaces `reserve_phone_call()` with one that also takes a script version, and lets a job call be scored without sales and support scores. Needs 016 and 017, not 009 or 018. Changes no existing row. See "Applying 019". |
 | `drafts/*.sql` | Not applied | Not migrations. See `drafts/README.md`. |
 
 When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
@@ -378,6 +379,44 @@ and 017: `tests/018_offers_onboarding.sh` covers the locks, two answers at the
 same moment, hiring, deleting files, and who can read or write what. That script writes rows, so
 it only accepts a local database without candidates. Not tested on a copy of
 production or with real file storage.
+
+## Applying 019
+
+1. 016 and 017 must be applied first. Back up, and rehearse on a copy.
+2. Run `migrations/019_call_scripts.sql`, then `checks/010_verify_019.sql`. Every
+   row of the check must say `true`. The check only reads.
+3. Reload the HRM. **Call Scripts** is now in the sidebar. A recruiter or admin
+   writes a script, and an admin approves it.
+
+**Do not run 017 again after 019.** It would bring back the old
+`reserve_phone_call()` next to the new one, and then there are two ways to start
+a call. If it happens, run 019 again: it removes the old one.
+
+The app works with and without 019, so the order of deploy and SQL does not
+matter. Without it, sales and support calls work as before and the Call Scripts
+page says that it is not set up yet.
+
+Good to know:
+
+- Staging and previews use the live database and keys. Once 019 is applied, a
+  script approved on staging is live, and a call started there is a real call.
+- An approved version never changes, and a version that a call used cannot be
+  deleted. An edit makes a new version.
+- Applicants see a script only after an admin ticks "Applicants can choose it".
+  A person who agreed to a version that is retired before the call gets no call.
+- Everyone in HR can read the scripts. Client logins and visitors cannot.
+
+To undo it, switch automatic calls off and deploy an app version without call
+scripts. Job calls would lose their questions and ratings, so take a backup
+first. Then delete the `general` rows, drop the new columns, the two tables and
+the new functions, and run 017 again for the old `reserve_phone_call()`.
+
+It was tested on a local PostgreSQL 16 database built from the files in this
+folder (production is 17), run twice, with made-up rows, with and without 018:
+`tests/019_call_scripts.sh` covers who can read, write and approve, two approvals
+at the same moment, versions that may not change, and which scripts a call may
+use. That script writes rows, so it only accepts a local database without
+candidates. Not tested on a copy of production.
 
 ## Before 009
 

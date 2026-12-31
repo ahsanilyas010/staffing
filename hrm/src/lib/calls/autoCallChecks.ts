@@ -33,6 +33,7 @@ export type AutoCallStopReason =
   | 'opted_out'
   | 'declined'
   | 'weekly_limit'
+  | 'script_unavailable'
   | 'start_unconfirmed'
   | 'link_not_sent'
   | 'link_not_delivered'
@@ -169,7 +170,7 @@ export function createAutoCallLink(now: Date): { url: string; tokenHash: string;
 /** The SMS, and what the log keeps. WhatsApp uses the approved template. */
 export function autoCallMessageText(firstName: string, link: string): string {
   const name = firstName.trim() ? spokenName(firstName) : 'there'
-  return `Hi ${name}, thank you for applying to Assorted Staffing. If you applied for a sales or customer support job, you can take a short AI phone screening. It takes about four minutes. Open this link to agree and start: ${link}`
+  return `Hi ${name}, thank you for applying to Assorted Staffing. For some jobs you can take a short AI phone screening. It takes about four minutes. Open this link to see the jobs, agree and start: ${link}`
 }
 
 export async function stopAutoCallRequest(

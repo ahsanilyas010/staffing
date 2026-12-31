@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
   LayoutDashboard, Users, BarChart3, LogOut,
-  ClipboardCheck, Building2, HandCoins, Sparkles, AudioLines, CalendarDays, Send, FileSignature, UserCheck
+  ClipboardCheck, Building2, HandCoins, Sparkles, AudioLines, CalendarDays, Send, ScrollText, FileSignature, UserCheck
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { cn, initials } from '@/lib/utils'
@@ -17,6 +17,7 @@ const nav = [
   { href: '/candidates',      label: 'Candidates',          icon: Users },
   { href: '/screening/cvs',   label: 'CV Ranking',          icon: Sparkles },
   { href: '/screening/voice', label: 'Voice Screening',     icon: AudioLines },
+  { href: '/call-scripts',    label: 'Call Scripts',        icon: ScrollText, scriptsOnly: true },
   { href: '/interviews',      label: 'Interviews',          icon: CalendarDays },
   { href: '/offers',          label: 'Offers',              icon: FileSignature, offersOnly: true },
   { href: '/onboarding',      label: 'Onboarding',          icon: UserCheck, offersOnly: true },
@@ -32,11 +33,14 @@ export default function Sidebar({
   user,
   badges = {},
   showOffers = false,
+  showScripts = false,
 }: {
   user: HrUser | null
   badges?: Record<string, number>
   /** Admins and recruiters, once migration 018 is applied. */
   showOffers?: boolean
+  /** Once migration 019 is applied. */
+  showScripts?: boolean
 }) {
   const pathname = usePathname()
   const router   = useRouter()
@@ -57,7 +61,7 @@ export default function Sidebar({
 
       {/* Navigation */}
       <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-0.5">
-        {nav.filter((item) => showOffers || !item.offersOnly).map(({ href, label, icon: Icon }) => (
+        {nav.filter((item) => (showOffers || !item.offersOnly) && (showScripts || !item.scriptsOnly)).map(({ href, label, icon: Icon }) => (
           <Link
             key={href}
             href={href}

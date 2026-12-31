@@ -24,10 +24,10 @@ export const ConfidenceLevelSchema = z.enum(['low', 'medium', 'high'])
 const scoreField = z.number().min(0).max(100)
 
 /** Trimmed text, cut to `max` characters instead of refused when longer. */
-const clippedText = (max: number) => z.string().trim().transform((text) => text.slice(0, max))
+export const clippedText = (max: number) => z.string().trim().transform((text) => text.slice(0, max))
 
 /** Keeps the entries that match `item`, drops the rest, and stops at `max`. */
-function keepValid<T extends z.ZodType>(item: T, max: number) {
+export function keepValid<T extends z.ZodType>(item: T, max: number) {
   return z.array(z.unknown()).transform((rows) => {
     const kept: z.output<T>[] = []
     for (const row of rows) {
@@ -42,7 +42,7 @@ function keepValid<T extends z.ZodType>(item: T, max: number) {
 // mm:ss, or hh:mm:ss as Gemini sometimes writes it, with optional decimals.
 const TIMESTAMP_RE = /^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:\.\d+)?$/
 
-const timestampField = z.string().trim().transform((raw, ctx) => {
+export const timestampField = z.string().trim().transform((raw, ctx) => {
   const match = TIMESTAMP_RE.exec(raw)
   if (!match) {
     ctx.addIssue({ code: 'custom', message: 'Timestamp must be mm:ss' })

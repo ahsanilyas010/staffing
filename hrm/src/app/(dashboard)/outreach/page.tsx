@@ -9,6 +9,7 @@ import { isOptedOutContact, loadOptedOutContacts } from '@/lib/outreach/optOut'
 import { isProduction, missingAutoCallSettings } from '@/lib/calls/autoCallChecks'
 import { isMissingTable } from '@/lib/supabase/missingTable'
 import { AUTO_CALL_REQUEST_COLUMNS, type AutoCallRequestItem, type AutoCallsState } from '@/lib/calls/autoCallLabels'
+import { loadUsedScripts } from '@/lib/calls/callScriptServer'
 import LoadError from '@/components/LoadError'
 import OutreachDashboard, { type OutreachTaskItem } from '@/components/OutreachDashboard'
 
@@ -83,6 +84,13 @@ export default async function OutreachPage() {
       .limit(100),
   ])
 
+  const requestRows = (requests.data ?? []) as unknown as AutoCallRequestItem[]
+  const usedScripts = await loadUsedScripts(
+    supabase,
+    'auto_call_requests',
+    requestRows.filter((r) => r.role_track === 'general').map((r) => r.id)
+  )
+
   const autoCalls: AutoCallsState = {
     unavailable: isMissingTable(requests.error)
       ? 'Automatic calls are not ready yet: database migration 017 has to be applied first.'
@@ -94,7 +102,10 @@ export default async function OutreachPage() {
     dailyCap: strict?.autoCalls.dailyCap ?? 0,
     missing: strict ? missingAutoCallSettings(strict.channelSettings) : [],
     isLiveSite: isProduction(),
-    requests: (requests.data ?? []) as unknown as AutoCallRequestItem[],
+    requests: requestRows.map((r) => {
+      const used = usedScripts[r.id]
+      return used ? { ...r, script_label: `${used.name}, version ${used.versionNumber}` } : r
+    }),
   }
 
   const tasks: OutreachTaskItem[] = (rawTasks ?? []).map((t) => {

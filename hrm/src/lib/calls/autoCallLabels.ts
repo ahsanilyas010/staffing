@@ -2,6 +2,7 @@
 // browser both use it.
 
 import type { AutoCallStopReason } from './autoCallChecks'
+import type { CallRoleTrack } from './callScripts'
 
 export type AutoCallRequestStatus =
   | 'reserved' | 'link_sent' | 'confirmed' | 'calling' | 'done' | 'stopped' | 'expired'
@@ -14,7 +15,9 @@ export interface AutoCallRequestItem {
   id: string
   candidate_id: string
   status: AutoCallRequestStatus
-  role_track: 'bpo_sales' | 'bpo_support' | null
+  role_track: CallRoleTrack | null
+  /** Name and version of the job script they chose. */
+  script_label?: string | null
   attempts: number
   stop_reason: string | null
   created_at: string
@@ -53,6 +56,7 @@ const STOP_REASON: Record<AutoCallStopReason | 'failed' | 'no_answer', string> =
   opted_out: 'Asked not to be contacted',
   declined: 'Said no on a call',
   weekly_limit: 'This number was already called 3 times in 7 days',
+  script_unavailable: 'The call script was changed or switched off after they agreed',
   start_unconfirmed: 'We could not confirm that the call started',
   link_not_sent: 'The link could not be sent',
   link_not_delivered: 'The link was not delivered',
