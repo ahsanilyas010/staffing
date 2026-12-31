@@ -126,7 +126,7 @@ All tables RLS-enabled via `is_hr_user()` / `hr_can_write()` / `is_hr_admin()` /
 
 **Phase 3 scheduling:** `interview_slots`
 
-**Phase 4 offers/onboarding:** `offers`, `onboarding_cases`, `onboarding_items`, `employees`, `hr_file_opens` (migration 018, see `hrm/supabase/MIGRATIONS.md`)
+**Phase 4 offers/onboarding:** `offers`, `onboarding_cases`, `onboarding_items`, `employees`, `hr_file_opens`, `storage_deletions` (migration 018, see `hrm/supabase/MIGRATIONS.md`)
 
 **Phase 5 staff augmentation:** `clients`, `client_users`, `requisitions`, `placements`, `timesheets`, `client_requirements` (lead intake), `requisition_candidates` (submitted-to-client shortlist tracking), `client_candidate_view` (privacy-safe view: no phone/email for clients)
 

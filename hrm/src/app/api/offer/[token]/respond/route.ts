@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { addCandidateNote } from '@/lib/candidateNotes'
+import { isLiveSite, NOT_LIVE_CANDIDATE } from '@/lib/offers/liveSite'
 import { createPrivateLink, linkHash } from '@/lib/offers/links'
 import { INVALID_LINK, NO_STORE, refuse, sendOfferMessage } from '@/lib/offers/offerServer'
 import { ONBOARDING_ITEMS } from '@/lib/offers/onboardingItems'
@@ -14,6 +15,7 @@ const AnswerSchema = z.discriminatedUnion('answer', [
 ])
 
 export async function POST(request: NextRequest, props: { params: Promise<{ token: string }> }) {
+  if (!isLiveSite()) return refuse(403, NOT_LIVE_CANDIDATE)
   const { token } = await props.params
   const parsed = AnswerSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) return refuse(400, 'Please tick the box to accept the offer.')

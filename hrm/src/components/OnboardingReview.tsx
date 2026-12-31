@@ -28,7 +28,12 @@ export interface ReviewCase {
   candidate_id: string
   confirmed_at: string | null
   candidates: { first_name: string; last_name: string } | null
-  offer: { id: string; job_title: string; employer_name: string; start_date: string; probation_days: number; pdf_sha256: string }
+  offer: {
+    id: string; job_title: string; employer_name: string; start_date: string; probation_days: number
+    pdf_path: string | null; pdf_sha256: string; documents_deleted_at: string | null
+    /** Only after the hire. */
+    employees: { status: 'on_probation' | 'active' | 'left'; left_at: string | null } | null
+  }
   items: ReviewItem[]
 }
 
@@ -39,7 +44,12 @@ const ITEM_STATUS: Record<ReviewItem['status'], { label: string; className: stri
   returned: { label: 'Returned', className: 'bg-red-50 text-red-700' },
 }
 
-export default function OnboardingReview({ data, linkExpired }: { data: ReviewCase; linkExpired: boolean }) {
+export default function OnboardingReview({ data, linkExpired, notLive }: {
+  data: ReviewCase
+  linkExpired: boolean
+  /** On staging: why nothing can be changed here. */
+  notLive: string | null
+}) {
   const router = useRouter()
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -49,7 +59,8 @@ export default function OnboardingReview({ data, linkExpired }: { data: ReviewCa
 
   const { offer, items } = data
   const name = `${data.candidates?.first_name ?? ''} ${data.candidates?.last_name ?? ''}`.trim() || 'Candidate'
-  const isOpen = data.status === 'open'
+  const isOpen = data.status === 'open' && !notLive
+  const employee = offer.employees
   const missing = items.filter((i) => i.required && i.status !== 'approved').length
   const returned = items.some((i) => i.status === 'returned')
 
@@ -90,8 +101,14 @@ export default function OnboardingReview({ data, linkExpired }: { data: ReviewCa
     await run('hire', `/api/onboarding/cases/${data.id}/confirm-hire`)
   }
 
+  async function markLeft() {
+    if (!window.confirm(`Mark ${name} as left? They are then no longer an employee. You cannot undo this here.`)) return
+    await run('left', `/api/onboarding/cases/${data.id}/left`)
+  }
+
   return (
     <div className="space-y-6 max-w-4xl">
+      {notLive && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{notLive}</p>}
       <Link href="/onboarding" className="btn-ghost inline-flex -ml-2 text-slate-500">
         <ChevronLeft className="h-4 w-4" /> Onboarding
       </Link>
@@ -107,12 +124,23 @@ export default function OnboardingReview({ data, linkExpired }: { data: ReviewCa
               Starts {formatDate(offer.start_date)}, probation {offer.probation_days} days
             </p>
           </div>
-          <a href={`/api/offers/${offer.id}/pdf`} target="_blank" rel="noopener noreferrer" className="btn-ghost border border-slate-200 text-xs">
+          {offer.pdf_path && <a href={`/api/offers/${offer.id}/pdf`} target="_blank" rel="noopener noreferrer" className="btn-ghost border border-slate-200 text-xs">
             Offer letter (PDF) <ExternalLink className="h-3 w-3" />
-          </a>
+          </a>}
         </div>
         {data.status === 'hired' && (
           <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">Hire confirmed on {formatDate(data.confirmed_at)}.</p>
+        )}
+        {employee?.status === 'left' && (
+          <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">Left on {formatDate(employee.left_at)}.</p>
+        )}
+        {offer.documents_deleted_at && (
+          <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">All documents were deleted on {formatDate(offer.documents_deleted_at)}.</p>
+        )}
+        {employee && employee.status !== 'left' && !notLive && (
+          <button type="button" disabled={busy !== null} onClick={() => void markLeft()} className="btn-ghost border border-slate-200 text-xs">
+            Mark as left
+          </button>
         )}
         {data.status === 'cancelled' && (
           <p className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-700">The offer was withdrawn, so this onboarding is closed.</p>

@@ -20,6 +20,8 @@ export interface OfferRow {
   salary_pkr: number
   start_date: string
   probation_days: number
+  /** Null once an admin has deleted the documents. */
+  pdf_path: string | null
   pdf_sha256: string
   status: OfferStatus
   sent_at: string | null
@@ -33,9 +35,11 @@ interface Props {
   offer: OfferRow | null
   /** Why offers cannot be used, if they cannot. */
   notReady: string | null
+  /** On staging: why nothing can be changed here. */
+  notLive: string | null
 }
 
-export default function OfferPanel({ applicationId, suggestedTitle, offer, notReady }: Props) {
+export default function OfferPanel({ applicationId, suggestedTitle, offer, notReady, notLive }: Props) {
   const router = useRouter()
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -46,7 +50,7 @@ export default function OfferPanel({ applicationId, suggestedTitle, offer, notRe
 
   const status = offer ? currentStatus(offer) : null
   const isOpen = status === 'draft' || status === 'sent' || status === 'accepted'
-  const showForm = editing || !isOpen
+  const showForm = !notLive && (editing || !isOpen)
 
   async function run<T>(url: string, body?: unknown): Promise<T | null> {
     setBusy(true)
@@ -106,6 +110,8 @@ export default function OfferPanel({ applicationId, suggestedTitle, offer, notRe
         {status && <span className={cn('badge', OFFER_STATUS[status].className)}>{OFFER_STATUS[status].label}</span>}
       </div>
 
+      {notLive && <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{notLive}</p>}
+
       {offer && !editing && (
         <>
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
@@ -142,7 +148,7 @@ export default function OfferPanel({ applicationId, suggestedTitle, offer, notRe
           )}
 
           <div className="flex flex-wrap items-center gap-2">
-            <a
+            {offer.pdf_path && <a
               href={`/api/offers/${offer.id}/pdf`}
               target="_blank"
               rel="noopener noreferrer"
@@ -150,8 +156,8 @@ export default function OfferPanel({ applicationId, suggestedTitle, offer, notRe
               className="btn-ghost border border-slate-200 text-xs"
             >
               Open the letter (PDF) <ExternalLink className="h-3 w-3" />
-            </a>
-            {(status === 'draft' || status === 'sent' || status === 'expired') && (
+            </a>}
+            {!notLive && (status === 'draft' || status === 'sent' || status === 'expired') && (
               <button
                 type="button"
                 onClick={() => void send()}
@@ -162,10 +168,10 @@ export default function OfferPanel({ applicationId, suggestedTitle, offer, notRe
                 {status === 'draft' ? 'Send offer' : 'Send again with a new link'}
               </button>
             )}
-            {status === 'draft' && (
+            {!notLive && status === 'draft' && (
               <button type="button" onClick={() => setEditing(true)} disabled={busy} className="btn-ghost text-xs">Change</button>
             )}
-            {isOpen && (
+            {!notLive && (isOpen || status === 'expired') && (
               <button type="button" onClick={() => void withdraw()} disabled={busy} className="btn-ghost text-xs text-red-700">
                 Withdraw
               </button>

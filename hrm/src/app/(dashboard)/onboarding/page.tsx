@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import LoadError from '@/components/LoadError'
+import NotLiveNotice from '@/components/NotLiveNotice'
 import OffersClosed from '@/components/OffersClosed'
 import { hasHrLevel } from '@/lib/auth/guards'
 import { createClient } from '@/lib/supabase/server'
@@ -37,6 +38,7 @@ export default async function OnboardingPage() {
 
   return (
     <div className="space-y-6">
+      <NotLiveNotice />
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Onboarding</h1>
         <p className="text-slate-500 text-sm mt-0.5">Everyone who accepted an offer. Open one to check the documents and confirm the hire.</p>

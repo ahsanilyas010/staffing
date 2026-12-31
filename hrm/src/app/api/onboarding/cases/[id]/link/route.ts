@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireHrAccess } from '@/lib/auth/guards'
+import { isLiveSite, NOT_LIVE_HR } from '@/lib/offers/liveSite'
 import { createPrivateLink, ONBOARDING_LINK_MS } from '@/lib/offers/links'
 import { NO_STORE, refuse, sendOfferMessage } from '@/lib/offers/offerServer'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -10,6 +11,7 @@ import { isUuid } from '@/lib/uploads'
 export async function POST(_request: NextRequest, props: { params: Promise<{ id: string }> }) {
   const access = await requireHrAccess('offers')
   if (!access.ok) return access.response
+  if (!isLiveSite()) return refuse(403, NOT_LIVE_HR)
   const { id } = await props.params
   if (!isUuid(id)) return refuse(404, 'Onboarding not found')
 

@@ -9,7 +9,8 @@ with t(name) as (
          ('public.withdraw_offer(uuid)'),
          ('public.submit_onboarding_item(text, text, text, text)'),
          ('public.review_onboarding_item(uuid, text, timestamptz, uuid, text)'),
-         ('public.confirm_hire(uuid, uuid)')
+         ('public.confirm_hire(uuid, uuid)'),
+         ('public.delete_offer_documents(uuid, uuid)')
 )
 select 'row level security on ' || name as check_name,
        (select relrowsecurity from pg_class where oid = ('public.' || name)::regclass) as ok
@@ -52,6 +53,17 @@ select 'no storage policy reaches the new buckets',
        not exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects'
                     and ((coalesce(qual, '') || coalesce(with_check, '')) not like '%bucket_id%'
                       or (coalesce(qual, '') || coalesce(with_check, '')) ~ '''(offers|onboarding)'''))
+union all
+select 'only the server can see the files to delete',
+       (select relrowsecurity from pg_class where oid = 'public.storage_deletions'::regclass)
+       and not has_any_column_privilege('anon', 'public.storage_deletions', 'SELECT, INSERT, UPDATE')
+       and not has_any_column_privilege('authenticated', 'public.storage_deletions', 'SELECT, INSERT, UPDATE')
+       and has_table_privilege('service_role', 'public.storage_deletions', 'SELECT')
+       and has_table_privilege('service_role', 'public.storage_deletions', 'DELETE')
+union all
+select 'a deleted row queues its file: ' || x,
+       exists (select 1 from pg_trigger where tgname = x and tgenabled = 'O')
+from unnest(array['trg_offers_queue_file', 'trg_onboarding_items_queue_file']) x
 union all
 select 'one open offer per application',
        exists (select 1 from pg_indexes where schemaname = 'public'

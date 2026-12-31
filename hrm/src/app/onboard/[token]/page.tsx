@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import InvalidLink from '@/components/InvalidLink'
 import OnboardingChecklist from '@/components/OnboardingChecklist'
+import { isLiveSite } from '@/lib/offers/liveSite'
 import { loadCaseByToken } from '@/lib/offers/offerServer'
 import { createServiceClient } from '@/lib/supabase/service'
 import { formatDate } from '@/lib/utils'
@@ -16,7 +17,7 @@ export const metadata: Metadata = {
 
 export default async function OnboardPage(props: { params: Promise<{ token: string }> }) {
   const { token } = await props.params
-  const found = await loadCaseByToken(createServiceClient(), token)
+  const found = isLiveSite() ? await loadCaseByToken(createServiceClient(), token) : null
   return (
     <main className="min-h-screen bg-slate-50 py-8 px-4">
       <div className="max-w-xl mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8">

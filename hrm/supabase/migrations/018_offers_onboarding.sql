@@ -5,8 +5,8 @@
 -- documents through a second private link, HR checks them and confirms the
 -- hire. Only confirm_hire() makes a candidate an employee.
 --
--- Adds five tables: offers, onboarding_cases, onboarding_items, employees and
--- hr_file_opens; two private buckets: offers and onboarding; and the functions
+-- Adds six tables: offers, onboarding_cases, onboarding_items, employees,
+-- hr_file_opens and storage_deletions; two private buckets: offers and onboarding; and the functions
 -- below. Changes no existing row, table or policy.
 --
 -- Depends on 001-008, 010 and 015. Does NOT need 009, 016 or 017.
@@ -49,7 +49,7 @@ create table if not exists public.offers (
   salary_pkr     int         not null check (salary_pkr between 1 and 5000000),
   start_date     date        not null,
   probation_days int         not null check (probation_days between 0 and 180),
-  pdf_path       text        not null,
+  pdf_path       text,
   pdf_sha256     text        not null check (pdf_sha256 ~ '^[0-9a-f]{64}$'),
   -- Only the hash of the link's token is stored.
   token_hash     text        unique,
@@ -59,13 +59,17 @@ create table if not exists public.offers (
   sent_at        timestamptz,
   expires_at     timestamptz,
   answered_at    timestamptz,
+  -- When an admin deleted the letter and the onboarding documents.
+  documents_deleted_at timestamptz,
+  documents_deleted_by uuid references public.hr_users(id) on delete set null,
   created_by     uuid        references public.hr_users(id) on delete set null,
   created_at     timestamptz not null default now(),
 
   constraint offers_link_when_sent check (
     status <> 'sent' or (token_hash is not null and sent_at is not null and expires_at is not null)
   ),
-  constraint offers_answer_time check (status not in ('accepted', 'declined') or answered_at is not null)
+  constraint offers_answer_time check (status not in ('accepted', 'declined') or answered_at is not null),
+  constraint offers_letter check ((pdf_path is null) = (documents_deleted_at is not null))
 );
 
 -- An accepted offer stays open: a second one needs the first to be withdrawn.
@@ -137,7 +141,10 @@ create table if not exists public.employees (
   -- Null when the offer had no probation.
   probation_end  date        check (probation_end > joining_date),
   status         text        not null check (status in ('on_probation', 'active', 'left')),
-  created_at     timestamptz not null default now()
+  left_at        timestamptz,
+  created_at     timestamptz not null default now(),
+
+  constraint employees_left check ((status = 'left') = (left_at is not null))
 );
 
 create index if not exists idx_employees_candidate on public.employees (candidate_id);
@@ -159,7 +166,51 @@ create index if not exists idx_hr_file_opens_item  on public.hr_file_opens (item
 create index if not exists idx_hr_file_opens_offer on public.hr_file_opens (offer_id, opened_at desc);
 
 -- ------------------------------------------------------------
--- 5. Access
+-- 5. Files that have to be deleted
+-- ------------------------------------------------------------
+-- Deleting a row does not delete its file, and SQL cannot delete one: only the
+-- storage service can. So the triggers below note each file that no row points
+-- to any more, however the row was deleted. The app then deletes the files.
+create table if not exists public.storage_deletions (
+  id         bigint      primary key generated always as identity,
+  bucket     text        not null,
+  path       text        not null,
+  created_at timestamptz not null default now(),
+  unique (bucket, path)
+);
+
+-- Arguments: the bucket, and the column that holds the path.
+create or replace function public.queue_file_deletion()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_old text := to_jsonb(old) ->> tg_argv[1];
+  v_new text;
+begin
+  if tg_op = 'UPDATE' then v_new := to_jsonb(new) ->> tg_argv[1]; end if;
+  if v_old is not null and v_old is distinct from v_new then
+    insert into public.storage_deletions (bucket, path) values (tg_argv[0], v_old)
+    on conflict (bucket, path) do nothing;
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists trg_offers_queue_file on public.offers;
+create trigger trg_offers_queue_file
+  after delete or update of pdf_path on public.offers
+  for each row execute function public.queue_file_deletion('offers', 'pdf_path');
+
+drop trigger if exists trg_onboarding_items_queue_file on public.onboarding_items;
+create trigger trg_onboarding_items_queue_file
+  after delete or update of file_path on public.onboarding_items
+  for each row execute function public.queue_file_deletion('onboarding', 'file_path');
+
+-- ------------------------------------------------------------
+-- 6. Access
 -- ------------------------------------------------------------
 do $$
 declare
@@ -176,11 +227,16 @@ begin
   end loop;
 end $$;
 
+-- Only the server works with the list of files to delete.
+alter table public.storage_deletions enable row level security;
+revoke all on public.storage_deletions from anon, authenticated;
+grant select, delete on public.storage_deletions to service_role;
+
 -- Everything except token_hash.
 grant select (
   id, company_id, candidate_id, application_id, job_title, employer_name, location, salary_pkr,
   start_date, probation_days, pdf_path, pdf_sha256, status, sent_at, expires_at, answered_at,
-  created_by, created_at
+  documents_deleted_at, documents_deleted_by, created_by, created_at
 ) on public.offers to authenticated;
 grant select (
   id, company_id, offer_id, candidate_id, expires_at, status, confirmed_by, confirmed_at, created_at
@@ -198,7 +254,7 @@ set public             = false,
     allowed_mime_types = excluded.allowed_mime_types;
 
 -- ------------------------------------------------------------
--- 6. Functions. They bypass row level security, so only the server may run
+-- 7. Functions. They bypass row level security, so only the server may run
 --    them. All that lock more than one row do it in this order: offer, case,
 --    items, application. So they can never block each other for good.
 -- ------------------------------------------------------------
@@ -434,6 +490,40 @@ begin
 end;
 $$;
 
+-- Lets go of the letter and all documents of one offer; the triggers above note
+-- the files. Only when nobody needs them any more: the offer was declined or
+-- withdrawn, or the employee left. The rows stay, as the record of what happened.
+-- Returns: deleted | already_deleted | not_possible
+create or replace function public.delete_offer_documents(p_offer_id uuid, p_deleted_by uuid)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_offer public.offers%rowtype;
+begin
+  if p_deleted_by is null then
+    raise exception using errcode = '22023', message = 'Who deletes the documents is missing.';
+  end if;
+
+  select * into v_offer from public.offers where id = p_offer_id for update;
+  if not found then return 'not_possible'; end if;
+  if v_offer.documents_deleted_at is not null then return 'already_deleted'; end if;
+  if v_offer.status not in ('declined', 'withdrawn')
+     and not exists (select 1 from public.employees where offer_id = p_offer_id and status = 'left') then
+    return 'not_possible';
+  end if;
+
+  update public.onboarding_items set file_path = null
+   where case_id = (select id from public.onboarding_cases where offer_id = p_offer_id) and file_path is not null;
+  update public.offers
+     set pdf_path = null, documents_deleted_at = now(), documents_deleted_by = p_deleted_by
+   where id = p_offer_id;
+  return 'deleted';
+end;
+$$;
+
 do $$
 declare
   f text;
@@ -443,13 +533,16 @@ begin
     'withdraw_offer(uuid)',
     'submit_onboarding_item(text, text, text, text)',
     'review_onboarding_item(uuid, text, timestamptz, uuid, text)',
-    'confirm_hire(uuid, uuid)'
+    'confirm_hire(uuid, uuid)',
+    'delete_offer_documents(uuid, uuid)'
   ]
   loop
     execute format('revoke execute on function public.%s from public, anon, authenticated', f);
     execute format('grant execute on function public.%s to service_role', f);
   end loop;
 end $$;
+
+revoke execute on function public.queue_file_deletion() from public, anon, authenticated;
 
 notify pgrst, 'reload schema';
 

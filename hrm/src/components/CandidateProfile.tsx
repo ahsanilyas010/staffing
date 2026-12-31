@@ -35,7 +35,7 @@ interface Props {
   phoneCalls: PhoneCallRow[]
   callsNotReady: string | null
   /** Null for roles that may not see salaries. */
-  offer: { applicationId: string | null; row: OfferRow | null; notReady: string | null } | null
+  offer: { applicationId: string | null; row: OfferRow | null; notReady: string | null; notLive: string | null } | null
   optOut: OptOutCheckResult
   canWrite: boolean
   isAdmin: boolean
@@ -258,6 +258,7 @@ export default function CandidateProfile({
           suggestedTitle={applications[0]?.jobs?.title ?? candidate.preferred_role ?? ''}
           offer={offer.row}
           notReady={offer.notReady}
+          notLive={offer.notLive}
         />
       )}
 

@@ -150,6 +150,39 @@ is "a withdrawn acceptance closes the onboarding" "withdrawn cancelled 0 invalid
 ready >/dev/null; q "update applications set status = 'withdrawn'"
 is "a closed application cannot be hired" "not_possible accepted open 0" "$(q "$hire") $(state)"
 
+echo "# Deleting files"
+wipe="select delete_offer_documents('$OFFER', '$(u 1)')"
+queue() { q "select coalesce(string_agg(bucket || '/' || path, ' ' order by bucket, path), 'none') from storage_deletions"; }
+clear() { q "delete from storage_deletions"; }
+ready >/dev/null; clear
+is "a replaced file is queued" "submitted onboarding/p1" "$(q "$(submit photo p1)" >/dev/null; q "$(submit photo p2)") $(queue)"
+clear
+q "delete from candidates"
+is "deleting a candidate queues every file" "offers/x.pdf onboarding/f onboarding/p2 onboarding/s" "$(queue)"
+ready >/dev/null; clear
+q "begin; set local role authenticated; set local request.jwt.claim.sub = '$(u 1)'; delete from candidates where id = '$CAND'; commit"
+is "also when an admin deletes with their login" "offers/x.pdf onboarding/f onboarding/s" "$(queue)"
+ready >/dev/null; clear
+is "not while the onboarding is open" "not_possible none" "$(q "$wipe") $(queue)"
+q "$hire" >/dev/null
+is "not while the person works here" "not_possible none" "$(q "$wipe") $(queue)"
+has "someone who left needs a date" "employees_left" "$(q "update employees set status = 'left'")"
+q "update employees set status = 'left', left_at = now()"
+is "after they left" "deleted offers/x.pdf onboarding/f onboarding/s" "$(q "$wipe") $(queue)"
+is "the record stays, without files" "accepted hired 1 t $(u 1)" "$(state) $(q "select pdf_path is null and not exists (select 1 from onboarding_items where file_path is not null) from offers") $(q "select documents_deleted_by from offers")"
+is "a second time" already_deleted "$(q "$wipe")"
+reset; clear
+is "not while an offer waits for an answer" "not_possible none" "$(q "$wipe") $(queue)"
+q "$(answer declined)" >/dev/null
+is "after a decline, twice at once" "already_deleted deleted offers/x.pdf" "$(both "$wipe" "$wipe") $(queue)"
+ready >/dev/null; clear; q "select withdraw_offer('$OFFER')" >/dev/null
+is "after a withdrawal" "deleted offers/x.pdf onboarding/f onboarding/s" "$(q "$wipe") $(queue)"
+has "a letter cannot get lost without a date" "offers_letter" "$(q "update offers set documents_deleted_at = null")"
+for r in "anon -" "authenticated $(u 1)"; do set -- $r
+  has "$1 cannot read the queue" "permission denied" "$(as "$1" "${2#-}" "select count(*) from storage_deletions")"
+done
+clear
+
 echo "# Access"
 ready >/dev/null; q "$hire; insert into hr_file_opens (offer_id, opened_by) values ('$OFFER', '$(u 1)')" >/dev/null
 q "insert into storage.objects (bucket_id, name) values ('offers', 'x.pdf'), ('onboarding', 'y.pdf')"
@@ -168,7 +201,7 @@ for t in offers onboarding_cases; do
 done
 for who in "anon -" "authenticated $(u 5)" "authenticated $(u 1)"; do set -- $who
   for f in "$(answer accepted)" "select withdraw_offer('$OFFER')" "$(submit photo p)" \
-           "select review_onboarding_item('$OFFER', 'approved', now(), '$(u 1)')" "select confirm_hire('$OFFER', '$(u 1)')"; do
+           "select review_onboarding_item('$OFFER', 'approved', now(), '$(u 1)')" "select confirm_hire('$OFFER', '$(u 1)')" "$wipe"; do
     name=${f#select }; has "$1 ${2: -1} cannot run ${name%%(*}" "permission denied" "$(as "$1" "${2#-}" "$f")"
   done
 done

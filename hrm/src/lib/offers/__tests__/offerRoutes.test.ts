@@ -1,6 +1,6 @@
 // The routes with a fake database, bucket and message sender. The rules inside
 // the database functions are tested in supabase/tests/018_offers_onboarding.sh.
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import { createFakeSupabase, type FakeSupabaseOptions } from '@/lib/__tests__/fakeSupabase'
 import { ASSORTED_COMPANY_ID } from '@/lib/company/defaultCompany'
@@ -32,6 +32,11 @@ import { GET as openFile } from '@/app/api/onboarding/items/[id]/file/route'
 import { POST as review } from '@/app/api/onboarding/items/[id]/review/route'
 import { POST as newLink } from '@/app/api/onboarding/cases/[id]/link/route'
 import { POST as confirmHire } from '@/app/api/onboarding/cases/[id]/confirm-hire/route'
+import { DELETE as deleteDocuments } from '@/app/api/offers/[id]/documents/route'
+import { POST as markLeft } from '@/app/api/onboarding/cases/[id]/left/route'
+import { GET as dailyCleanUp } from '@/app/api/cron/voice-retention/route'
+import { deleteQueuedFiles } from '../fileDeletions'
+import { NOT_LIVE_CANDIDATE, NOT_LIVE_HR } from '../liveSite'
 import { INVALID_LINK, loadOfferByToken } from '../offerServer'
 import { todayInPakistan } from '../offerForm'
 
@@ -102,7 +107,11 @@ const form = (extra = {}) => ({
   salaryPkr: 1234, startDate: todayInPakistan(), probationDays: 30, ...extra,
 })
 
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
 beforeEach(() => {
+  vi.stubEnv('VERCEL_ENV', 'production')
   Object.assign(state, { role: 'recruiter', signedIn: true })
   state.send.mockReset()
   state.send.mockResolvedValue({ ok: true, status: 'sent', channel: 'email', quietHoursWarning: null, error: null })
@@ -364,15 +373,123 @@ describe('HR review', () => {
   })
 })
 
+describe('on staging, which uses the live database', () => {
+  const token = ctx('token', TOKEN)
+  const hr = {
+    'saving an offer': () => saveOffer(req(form())),
+    'sending an offer': () => sendOffer(req({ pdfSha256: sha256Hex(LETTER) }), ctx('id', OFFER)),
+    'withdrawing an offer': () => withdraw(req({}), ctx('id', OFFER)),
+    'an onboarding link': () => newLink(req({}), ctx('id', CASE)),
+    'a review': () => review(req({ decision: 'approved', submittedAt: 'x' }), ctx('id', ITEM)),
+    'Confirm hire': () => confirmHire(req({}), ctx('id', CASE)),
+    'Mark as left': () => markLeft(req({}), ctx('id', CASE)),
+    'deleting documents': () => deleteDocuments(req({}), ctx('id', OFFER)),
+  }
+  const candidate = {
+    'an answer': () => respond(req({ answer: 'accepted', agreed: true }), token),
+    'an upload': () => uploadFile(LETTER),
+    'a tick': () => upload(req({ item_key: 'policy_ack', acknowledged: true }), token),
+  }
+  const all = [
+    ...Object.entries(hr).map(([name, call]) => [name, call, NOT_LIVE_HR] as const),
+    ...Object.entries(candidate).map(([name, call]) => [name, call, NOT_LIVE_CANDIDATE] as const),
+  ]
+  it.each(all)('%s is refused with a clear message and changes nothing', async (_name, call, message) => {
+    const rpc = vi.fn()
+    const names = ['respond_to_offer', 'withdraw_offer', 'submit_onboarding_item', 'review_onboarding_item', 'confirm_hire', 'delete_offer_documents']
+    const { db } = setup([offer()], {}, { rpc: Object.fromEntries(names.map((n) => [n, rpc])) })
+    state.role = 'admin'
+    const all = () => JSON.stringify([db.rows('offers'), db.rows('onboarding_cases'), db.rows('onboarding_items'), db.rows('notes'), db.filePaths()])
+    const before = all()
+    for (const env of ['preview', 'development', '']) {
+      vi.stubEnv('VERCEL_ENV', env)
+      const res = await call()
+      expect(res.status).toBe(403)
+      expect(await res.json()).toEqual({ error: message })
+    }
+    expect(all()).toBe(before)
+    expect(rpc).not.toHaveBeenCalled()
+    expect(state.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('deleting files', () => {
+  const queue = () => [
+    { id: 1, bucket: 'offers', path: 'letter.pdf' },
+    { id: 2, bucket: 'onboarding', path: 'cnic.pdf' },
+  ]
+
+  it('deletes what the database queued, and nothing else', async () => {
+    const { db } = setup([], null, {
+      tables: { storage_deletions: queue() },
+      files: { 'letter.pdf': {}, 'cnic.pdf': {}, 'keep.pdf': {} },
+    })
+    expect(await deleteQueuedFiles(state.db)).toEqual({ deleted: 2, complete: true })
+    expect(db.filePaths()).toEqual(['keep.pdf'])
+    expect(db.rows('storage_deletions')).toEqual([])
+  })
+
+  it('keeps files queued when storage is down', async () => {
+    const { db } = setup([], null, { tables: { storage_deletions: queue() }, failRemove: true })
+    expect((await deleteQueuedFiles(state.db)).complete).toBe(false)
+    expect(db.rows('storage_deletions')).toHaveLength(2)
+  })
+
+  it.each([['production', []], ['preview', ['letter.pdf']]])('the daily run in %s leaves %j', async (env, left) => {
+    vi.stubEnv('VERCEL_ENV', env)
+    vi.stubEnv('CRON_SECRET', 'made-up')
+    const { db } = setup([], null, { tables: { storage_deletions: queue() } })
+    const run = (secret: string) => dailyCleanUp(new NextRequest('https://x.test/', { headers: { authorization: `Bearer ${secret}` } }))
+    expect((await run('wrong')).status).toBe(401)
+    expect(db.filePaths()).toEqual(['letter.pdf'])
+    await run('made-up')
+    expect(db.filePaths()).toEqual(left)
+  })
+
+  it('lets only an admin delete the documents of an offer', async () => {
+    const rpc = vi.fn((_args: any) => 'deleted')
+    const { db } = setup([offer({ status: 'declined' })], null, {
+      rpc: { delete_offer_documents: rpc }, tables: { storage_deletions: queue() },
+    })
+    for (const role of ['recruiter', 'hiring_manager', 'viewer', null]) {
+      state.role = role
+      expect((await deleteDocuments(req({}), ctx('id', OFFER))).status).toBe(403)
+    }
+    expect(rpc).not.toHaveBeenCalled()
+    state.role = 'admin'
+    const res = await deleteDocuments(req({}), ctx('id', OFFER))
+    expect(await res.json()).toEqual({ filesDeleted: true })
+    expect(rpc.mock.calls[0][0]).toEqual({ p_offer_id: OFFER, p_deleted_by: 'hr-1' })
+    expect(db.filePaths()).toEqual([])
+  })
+
+  it('refuses while the documents are still needed', async () => {
+    const { db } = setup([offer()], null, { rpc: { delete_offer_documents: () => 'not_possible' } })
+    state.role = 'admin'
+    expect((await deleteDocuments(req({}), ctx('id', OFFER))).status).toBe(409)
+    expect(db.filePaths()).toEqual(['letter.pdf'])
+  })
+
+  it('marks an employee as left once', async () => {
+    const { db } = setup([offer({ status: 'accepted' })], { status: 'hired' }, {
+      tables: { employees: [{ id: 'e1', offer_id: OFFER, candidate_id: CANDIDATE, status: 'active' }] },
+    })
+    expect((await markLeft(req({}), ctx('id', CASE))).status).toBe(200)
+    expect(db.rows('employees')[0]).toMatchObject({ status: 'left', left_at: expect.any(String) })
+    expect((await markLeft(req({}), ctx('id', CASE))).status).toBe(409)
+  })
+})
+
 describe('without migration 018', () => {
   it('says so, and stores nothing', async () => {
-    const { db } = setup([], null, { failOn: (table) => (/^(offers|onboarding|employees|hr_file)/.test(table) ? MISSING : null) })
+    const { db } = setup([], null, { failOn: (table) => (/^(offers|onboarding|employees|hr_file|storage_deletions)/.test(table) ? MISSING : null) })
     const res = await saveOffer(req(form()))
     expect(res.status).toBe(503)
     expect((await res.json()).error).toContain('018')
     expect((await candidatePdf(req(), ctx('token', TOKEN))).status).toBe(404)
     expect((await contract(req(), ctx('token', TOKEN))).status).toBe(404)
     expect((await respond(req({ answer: 'declined' }), ctx('token', TOKEN))).status).toBe(500)
+    expect(await deleteQueuedFiles(state.db)).toEqual({ deleted: 0, complete: true })
     expect(db.filePaths()).toEqual(['letter.pdf'])
   })
 })
