@@ -2,7 +2,8 @@
 
 import { useState, type ReactNode } from 'react'
 import { Loader2, PhoneCall } from 'lucide-react'
-import type { BpoRoleId } from '@/lib/screening/voiceRubrics'
+import type { OfferedJob } from '@/lib/calls/autoCalls'
+import { BUILT_IN_CALLS } from '@/lib/calls/callScripts'
 
 type Answer = { result: 'calling' } | { result: 'later'; hours: string } | { result: 'not_possible' }
 
@@ -17,11 +18,6 @@ const FACTS: { en: string; ur: string }[] = [
   },
 ]
 
-const ROLES: { id: BpoRoleId; en: string; ur: string }[] = [
-  { id: 'bpo_sales', en: 'Sales', ur: 'سیلز' },
-  { id: 'bpo_support', en: 'Customer support', ur: 'کسٹمر سپورٹ' },
-]
-
 function Urdu({ children }: { children: ReactNode }) {
   return <p dir="rtl" lang="ur" className="text-slate-600 leading-relaxed">{children}</p>
 }
@@ -30,12 +26,16 @@ export default function ConfirmCallForm({
   token,
   firstName,
   lastDigits,
+  jobs,
 }: {
   token: string
   firstName: string
   lastDigits: string
+  /** HR's scripts that are offered to applicants. */
+  jobs: OfferedJob[]
 }) {
-  const [role, setRole] = useState<BpoRoleId | null>(null)
+  const [choice, setChoice] = useState<string | null>(null)
+  const options = [...BUILT_IN_CALLS, ...jobs.map((j) => ({ id: j.versionId, en: j.nameEn, ur: j.nameUr }))]
   const [agreed, setAgreed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [answer, setAnswer] = useState<Answer | null>(null)
@@ -48,7 +48,10 @@ export default function ConfirmCallForm({
       const res = await fetch(`/api/confirm-call/${encodeURIComponent(token)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roleTrack: role, consent: agreed }),
+        body: JSON.stringify({
+          ...(jobs.some((j) => j.versionId === choice) ? { scriptVersionId: choice } : { roleTrack: choice }),
+          consent: agreed,
+        }),
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(json.error ?? 'Something went wrong. Please try again.')
@@ -95,11 +98,11 @@ export default function ConfirmCallForm({
     <div className="mt-6 space-y-6">
       <div className="space-y-1 text-slate-800">
         <p>
-          {firstName ? `Hi ${firstName}, thank` : 'Thank'} you for applying. If you want a sales or customer support job, you can take a
-          short phone screening now. We will call your number ending in <strong>{lastDigits}</strong>.
+          {firstName ? `Hi ${firstName}, thank` : 'Thank'} you for applying. For some jobs you can take a short AI phone
+          screening now. We will call your number ending in <strong>{lastDigits}</strong>.
         </p>
         <Urdu>
-          درخواست دینے کا شکریہ۔ اگر آپ سیلز یا کسٹمر سپورٹ کی نوکری چاہتے ہیں تو ابھی ایک مختصر فون اسکریننگ دے سکتے ہیں۔ ہم آپ کے اُس نمبر پر کال کریں گے جس کے آخری دو ہندسے <bdi dir="ltr">{lastDigits}</bdi> ہیں۔
+          درخواست دینے کا شکریہ۔ کچھ نوکریوں کے لیے آپ ابھی ایک مختصر اے آئی فون اسکریننگ دے سکتے ہیں۔ ہم آپ کے اُس نمبر پر کال کریں گے جس کے آخری دو ہندسے <bdi dir="ltr">{lastDigits}</bdi> ہیں۔
         </Urdu>
       </div>
 
@@ -116,14 +119,14 @@ export default function ConfirmCallForm({
         <legend className="font-semibold text-slate-900">
           Which job do you want? <span lang="ur" dir="rtl">آپ کون سی نوکری چاہتے ہیں؟</span>
         </legend>
-        {ROLES.map((r) => (
+        {options.map((r) => (
           <label key={r.id} className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-300 p-3 text-slate-800">
-            <input type="radio" name="role" checked={role === r.id} onChange={() => setRole(r.id)} className="h-5 w-5" />
+            <input type="radio" name="role" checked={choice === r.id} onChange={() => setChoice(r.id)} className="h-5 w-5" />
             <span>{r.en} / <span lang="ur">{r.ur}</span></span>
           </label>
         ))}
         <p className="text-sm text-slate-600">
-          Neither? Close this page. <span lang="ur" dir="rtl">دونوں نہیں؟ یہ صفحہ بند کر دیں۔</span>
+          None of these? Close this page. <span lang="ur" dir="rtl">ان میں سے کوئی نہیں؟ یہ صفحہ بند کر دیں۔</span>
         </p>
       </fieldset>
 
@@ -139,7 +142,7 @@ export default function ConfirmCallForm({
 
       <button
         type="button"
-        disabled={!role || !agreed || busy}
+        disabled={!choice || !agreed || busy}
         onClick={() => void confirm()}
         className="btn-primary w-full justify-center py-3 text-base disabled:opacity-50"
       >

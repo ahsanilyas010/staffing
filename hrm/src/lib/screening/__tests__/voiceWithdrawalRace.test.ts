@@ -5,7 +5,8 @@ import { runVoiceSessionEvaluation } from '../voiceSessionServer'
 import { withdrawVoiceSession } from '../voiceRetention'
 
 const { evaluateVoiceSession } = vi.hoisted(() => ({ evaluateVoiceSession: vi.fn() }))
-vi.mock('@/lib/providers/voiceEvaluator', () => ({
+vi.mock('@/lib/providers/voiceEvaluator', async (original) => ({
+  ...(await original<typeof import('@/lib/providers/voiceEvaluator')>()),
   evaluateVoiceSession,
   getVoiceEvaluatorConfig: () => ({ configured: true, modelId: 'test-model', missing: [] }),
 }))

@@ -27,6 +27,8 @@ import {
   type AutoCallStopReason,
   type AutoCallWaitReason,
 } from './autoCallChecks'
+import type { CallRoleTrack } from './callScripts'
+import { loadLiveScripts } from './callScriptServer'
 import { startScreeningCall, type CallRefusal } from './phoneCalls'
 
 export const AUTO_CALL_CONSENT_VERSION = 'auto-call-consent-v1'
@@ -48,7 +50,9 @@ interface AutoCallRequest {
   id: string
   candidate_id: string
   phone_e164: string
-  role_track: BpoRoleId | null
+  role_track: CallRoleTrack | null
+  /** Missing while migration 019 is not applied. */
+  script_version_id?: string | null
   call_consent_at: string | null
   call_consent_version: string | null
 }
@@ -66,6 +70,7 @@ const STOPS: Partial<Record<CallRefusal, AutoCallStopReason>> = {
   opted_out: 'opted_out',
   number_changed: 'number_changed',
   weekly_limit: 'weekly_limit',
+  script_unavailable: 'script_unavailable',
 }
 
 /** What earlier calls to this number say, on any candidate record. */
@@ -127,6 +132,7 @@ async function callApplicant(supabase: SupabaseClient, request: AutoCallRequest,
     candidateId: request.candidate_id,
     applicationId: check.candidate.applicationId,
     roleTrack: request.role_track,
+    ...(request.script_version_id ? { scriptVersionId: request.script_version_id } : {}),
     createdBy: null,
     autoCallRequestId: request.id,
     now,
@@ -150,12 +156,19 @@ async function callApplicant(supabase: SupabaseClient, request: AutoCallRequest,
 
 // ── The link page ───────────────────────────────────────────────────────
 
+/** A script on the list of the link page. */
+export interface OfferedJob {
+  versionId: string
+  nameEn: string
+  nameUr: string
+}
+
 /** What the page may show. Null for an unknown, expired or used link alike. */
 export async function loadConfirmPage(
   supabase: SupabaseClient,
   token: string,
   now: Date = new Date()
-): Promise<{ firstName: string; lastDigits: string } | null> {
+): Promise<{ firstName: string; lastDigits: string; jobs: OfferedJob[] } | null> {
   if (!TOKEN_RE.test(token)) return null
   const { data: request, error } = await supabase
     .from('auto_call_requests')
@@ -172,24 +185,37 @@ export async function loadConfirmPage(
     .eq('id', request.candidate_id)
     .maybeSingle()
   if (!candidate) return null
-  return { firstName: (candidate.first_name ?? '').trim().slice(0, 40), lastDigits: request.phone_e164.slice(-2) }
+  const scripts = await loadLiveScripts(supabase, { offeredOnly: true })
+  return {
+    firstName: (candidate.first_name ?? '').trim().slice(0, 40),
+    lastDigits: request.phone_e164.slice(-2),
+    jobs: scripts.map(({ versionId, nameEn, nameUr }) => ({ versionId, nameEn, nameUr })),
+  }
 }
 
 /** The applicant agreed. Uses up the link, then calls at once if that is allowed. */
 export async function confirmAutoCall(
   supabase: SupabaseClient,
   token: string,
-  roleTrack: BpoRoleId,
+  choice: BpoRoleId | { scriptVersionId: string },
   now: Date = new Date()
-): Promise<CallAttempt | { outcome: 'invalid_link' }> {
+): Promise<CallAttempt | { outcome: 'invalid_link' | 'not_on_offer' }> {
   if (!isProduction() || !TOKEN_RE.test(token)) return { outcome: 'invalid_link' }
+  const scriptVersionId = typeof choice === 'string' ? null : choice.scriptVersionId
+  if (scriptVersionId) {
+    // Checked before the link is used up, so the applicant can choose again.
+    const offered = await loadLiveScripts(supabase, { offeredOnly: true })
+    if (!offered.some((s) => s.versionId === scriptVersionId)) return { outcome: 'not_on_offer' }
+  }
   // One update decides, so of two presses at the same moment only one goes on.
   // Claiming it here as well keeps the scheduled run away from it.
   const { data: confirmed, error } = await supabase
     .from('auto_call_requests')
     .update({
       status: 'confirmed',
-      role_track: roleTrack,
+      ...(typeof choice === 'string'
+        ? { role_track: choice }
+        : { role_track: 'general', script_version_id: scriptVersionId }),
       call_consent_at: now.toISOString(),
       call_consent_version: AUTO_CALL_CONSENT_VERSION,
       next_attempt_at: now.toISOString(),
@@ -198,9 +224,10 @@ export async function confirmAutoCall(
     .eq('token_hash', hashSessionToken(token))
     .in('status', ['reserved', 'link_sent'])
     .gte('expires_at', now.toISOString())
-    .select(REQUEST_COLUMNS)
+    // Before 019 there is no such column, and no script to choose.
+    .select(scriptVersionId ? `${REQUEST_COLUMNS}, script_version_id` : REQUEST_COLUMNS)
   if (error && !isMissingTable(error)) throw new Error('Could not save the answer')
-  const request = confirmed?.[0] as AutoCallRequest | undefined
+  const request = (confirmed as unknown as AutoCallRequest[] | null)?.[0]
   return request ? callApplicant(supabase, request, now) : { outcome: 'invalid_link' }
 }
 

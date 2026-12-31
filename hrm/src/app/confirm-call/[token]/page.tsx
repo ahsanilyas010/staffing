@@ -23,7 +23,7 @@ export default async function ConfirmCallPage(props: { params: Promise<{ token: 
         <h1 className="text-xl font-bold text-slate-900 mt-1">Your phone screening</h1>
         <p dir="rtl" lang="ur" className="text-slate-700 mt-1">آپ کی فون اسکریننگ</p>
         {applicant ? (
-          <ConfirmCallForm token={token} firstName={applicant.firstName} lastDigits={applicant.lastDigits} />
+          <ConfirmCallForm token={token} firstName={applicant.firstName} lastDigits={applicant.lastDigits} jobs={applicant.jobs} />
         ) : (
           <div className="mt-6 space-y-3 text-slate-700">
             <p>This link is no longer valid. If you still want a screening, please contact our HR team.</p>

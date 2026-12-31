@@ -7,11 +7,20 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { applyCallOutcome } from '@/lib/calls/callOutcome'
+import type { CallRoleTrack } from '@/lib/calls/callScripts'
+import { loadScriptVersion } from '@/lib/calls/callScriptServer'
 import { ASSORTED_COMPANY_ID } from '@/lib/company/defaultCompany'
 import { recordUsageEvent } from '@/lib/metering/usageLedger'
 import {
+  evaluateJobCall,
+  JOB_CALL_CRITERIA_VERSION,
+  JOB_CALL_PROMPT_VERSION,
+  type JobCallResult,
+} from '@/lib/providers/jobCallEvaluator'
+import {
   evaluateVoiceSession,
   getVoiceEvaluatorConfig,
+  type EvaluateVoiceSessionResult,
   type VoiceAnswerAudioInput,
 } from '@/lib/providers/voiceEvaluator'
 import {
@@ -32,14 +41,13 @@ import {
   VOICE_CRITERIA_VERSION,
   VOICE_PROMPT_VERSION,
   VOICE_SCHEMA_VERSION,
-  type BpoRoleId,
 } from '@/lib/screening/voiceRubrics'
 import type { CallEvaluationOutcome } from '@/lib/screening/voiceTypes'
 
 interface SessionEvalTarget {
   id: string
   candidate_id: string
-  role_track: BpoRoleId
+  role_track: CallRoleTrack
   question_set_version: string
   status: string
 }
@@ -73,6 +81,18 @@ function withdrawnResult(sessionId: string): RunVoiceEvaluationResult {
   }
 }
 
+/** The version that the call used, however many newer ones there are. */
+async function loadSessionScript(serviceSupabase: SupabaseClient, sessionId: string) {
+  const { data } = await serviceSupabase
+    .from('screening_sessions')
+    .select('script_version_id')
+    .eq('id', sessionId)
+    .maybeSingle()
+  const script = data?.script_version_id ? await loadScriptVersion(serviceSupabase, data.script_version_id) : null
+  if (!script) throw new Error('Could not load the call script that this call used')
+  return script
+}
+
 export async function runVoiceSessionEvaluation(
   serviceSupabase: SupabaseClient,
   params: {
@@ -102,7 +122,9 @@ export async function runVoiceSessionEvaluation(
 
   if (session.status === 'withdrawn') return withdrawnResult(session.id)
   const isPhone = session.question_set_version === PHONE_QUESTION_SET_VERSION
-  const promptVersion = isPhone ? PHONE_PROMPT_VERSION : VOICE_PROMPT_VERSION
+  const isJobCall = session.role_track === 'general'
+  const promptVersion = isJobCall ? JOB_CALL_PROMPT_VERSION : isPhone ? PHONE_PROMPT_VERSION : VOICE_PROMPT_VERSION
+  const criteriaVersion = isJobCall ? JOB_CALL_CRITERIA_VERSION : VOICE_CRITERIA_VERSION
 
   const { data: answerRows, error: answersErr } = await serviceSupabase
     .from('screening_answers')
@@ -134,7 +156,7 @@ export async function runVoiceSessionEvaluation(
       .insert({
         session_id: session.id,
         candidate_id: session.candidate_id,
-        criteria_version: VOICE_CRITERIA_VERSION,
+        criteria_version: criteriaVersion,
         prompt_version: promptVersion,
         schema_version: VOICE_SCHEMA_VERSION,
         model_id: modelId,
@@ -161,7 +183,7 @@ export async function runVoiceSessionEvaluation(
       .insert({
         session_id: session.id,
         candidate_id: session.candidate_id,
-        criteria_version: VOICE_CRITERIA_VERSION,
+        criteria_version: criteriaVersion,
         prompt_version: promptVersion,
         schema_version: VOICE_SCHEMA_VERSION,
         model_id: modelId,
@@ -215,7 +237,7 @@ export async function runVoiceSessionEvaluation(
       .insert({
         session_id: session.id,
         candidate_id: session.candidate_id,
-        criteria_version: VOICE_CRITERIA_VERSION,
+        criteria_version: criteriaVersion,
         prompt_version: promptVersion,
         schema_version: VOICE_SCHEMA_VERSION,
         model_id: config.modelId,
@@ -263,11 +285,18 @@ export async function runVoiceSessionEvaluation(
 
   // Run Gemini native-audio evaluation
   try {
-    const evalResult = await evaluateVoiceSession({
-      questionSetVersion: session.question_set_version,
-      roleTrack: session.role_track,
-      answers: audioInputs,
-    })
+    const evalResult: EvaluateVoiceSessionResult | JobCallResult =
+      session.role_track === 'general'
+        ? await evaluateJobCall({
+            script: await loadSessionScript(serviceSupabase, session.id),
+            answers: audioInputs,
+            modelId: config.modelId,
+          })
+        : await evaluateVoiceSession({
+            questionSetVersion: session.question_set_version,
+            roleTrack: session.role_track,
+            answers: audioInputs,
+          })
 
     // First scoring only. By a re-run HR has heard the call, and may have undone
     // a Do Not Contact on purpose.
@@ -331,7 +360,7 @@ export async function runVoiceSessionEvaluation(
       .insert({
         session_id: session.id,
         candidate_id: session.candidate_id,
-        criteria_version: VOICE_CRITERIA_VERSION,
+        criteria_version: criteriaVersion,
         prompt_version: promptVersion,
         schema_version: VOICE_SCHEMA_VERSION,
         model_id: evalResult.modelId,
@@ -339,7 +368,9 @@ export async function runVoiceSessionEvaluation(
         error_text: null,
         criterion_scores: evalResult.criterionScores,
         criterion_confidence: evalResult.criterionConfidence,
-        evidence: evalResult.evidence,
+        ...('questionResults' in evalResult
+          ? { question_results: evalResult.questionResults }
+          : { evidence: evalResult.evidence }),
         transcripts: evalResult.transcripts,
         measured_metrics: measuredMetrics,
         integrity_flags: mergedFlags,
@@ -413,7 +444,7 @@ export async function runVoiceSessionEvaluation(
       .insert({
         session_id: session.id,
         candidate_id: session.candidate_id,
-        criteria_version: VOICE_CRITERIA_VERSION,
+        criteria_version: criteriaVersion,
         prompt_version: promptVersion,
         schema_version: VOICE_SCHEMA_VERSION,
         model_id: config.modelId,

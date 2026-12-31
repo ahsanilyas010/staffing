@@ -18,7 +18,10 @@ import {
   Sparkles,
   Volume2,
 } from 'lucide-react'
+import QuestionResults from '@/components/QuestionResults'
 import WithdrawScreeningButton from '@/components/WithdrawScreeningButton'
+import { averageRating, BUILT_IN_CALLS } from '@/lib/calls/callScripts'
+import type { UsedScript } from '@/lib/calls/callScriptServer'
 import { createClient } from '@/lib/supabase/client'
 import { moveCandidateStage } from '@/lib/stages'
 import type { PipelineStage } from '@/lib/supabase/types'
@@ -60,6 +63,8 @@ export interface VoiceBoardItem {
   evaluationRunCount: number
   /** Optional Step 3 CV weighted score shown side-by-side (never combined). */
   cvScoreSideBySide: { sales: number; support: number } | null
+  /** The script version that the call used. Null for sales and support. */
+  script: UsedScript | null
 }
 
 interface Props {
@@ -93,6 +98,17 @@ function isPhoneCall(item: VoiceBoardItem): boolean {
   return item.session.question_set_version === PHONE_QUESTION_SET_VERSION
 }
 
+/** A call with one of HR's own scripts. It has no sales or support score. */
+function isJobCall(item: VoiceBoardItem): boolean {
+  return item.session.role_track === 'general'
+}
+
+function callName(item: VoiceBoardItem): string {
+  if (item.session.role_track === 'bpo_sales') return 'Sales'
+  if (item.session.role_track === 'bpo_support') return 'Support'
+  return item.script ? `${item.script.name}, version ${item.script.versionNumber}` : 'Job script'
+}
+
 export default function VoiceScreeningBoard({
   items: initItems,
   stages,
@@ -107,6 +123,7 @@ export default function VoiceScreeningBoard({
   useEffect(() => setItems(initItems), [initItems])
   const [activeRole, setActiveRole] = useState<BpoRoleId>('bpo_sales')
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [scriptFilter, setScriptFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
     initItems[0]?.session.id ?? null
@@ -179,6 +196,7 @@ export default function VoiceScreeningBoard({
             return false
           }
         }
+        if (scriptFilter !== 'all' && scriptFilter !== (item.script?.scriptId ?? item.session.role_track)) return false
         if (q) {
           const hay = `${item.candidate.first_name} ${item.candidate.last_name} ${item.candidate.email} ${item.candidate.phone ?? ''}`.toLowerCase()
           if (!hay.includes(q)) return false
@@ -186,23 +204,30 @@ export default function VoiceScreeningBoard({
         return true
       })
       .map((item) => {
-        const scores =
-          item.latestEvaluation?.outcome === 'scored'
-            ? item.latestEvaluation.criterion_scores
-            : null
+        const scored = item.latestEvaluation?.outcome === 'scored' ? item.latestEvaluation : null
+        const scores = isJobCall(item) ? null : (scored?.criterion_scores ?? null)
         const computed = scores ? computeVoiceRank(scores, activeRole) : null
-        return { item, computed }
+        const average = isJobCall(item) ? averageRating(scored?.question_results) : null
+        return { item, computed, average }
       })
       .sort((a, b) => {
         const sa = a.computed?.weightedScore ?? -1
         const sb = b.computed?.weightedScore ?? -1
         if (sb !== sa) return sb - sa
+        // Job calls have their own scale, so they come after, sorted among themselves.
+        const byAverage = (b.average ?? -1) - (a.average ?? -1)
+        if (byAverage !== 0) return byAverage
         return (
           new Date(b.item.session.created_at).getTime() -
           new Date(a.item.session.created_at).getTime()
         )
       })
-  }, [items, activeRole, statusFilter, search])
+  }, [items, activeRole, statusFilter, scriptFilter, search])
+
+  const usedScripts = useMemo(
+    () => Array.from(new Map(items.flatMap((i) => (i.script ? [[i.script.scriptId, i.script.name] as const] : [])))),
+    [items]
+  )
 
   async function evaluatePending() {
     setEvalBusy(true)
@@ -425,9 +450,12 @@ export default function VoiceScreeningBoard({
 
   const selectedEval = selectedItem?.latestEvaluation ?? null
   const selectedRank =
-    selectedEval?.outcome === 'scored' && selectedEval.criterion_scores
+    selectedItem && !isJobCall(selectedItem) && selectedEval?.outcome === 'scored' && selectedEval.criterion_scores
       ? computeVoiceRank(selectedEval.criterion_scores, activeRole)
       : null
+
+  const selectedIsJob = selectedItem !== null && isJobCall(selectedItem)
+  const selectedAverage = selectedIsJob ? averageRating(selectedEval?.question_results) : null
 
   return (
     <div className="space-y-6">
@@ -526,6 +554,16 @@ export default function VoiceScreeningBoard({
           <option value="expired">Expired</option>
           <option value="withdrawn">Withdrawn</option>
         </select>
+        <select
+          value={scriptFilter}
+          onChange={(e) => setScriptFilter(e.target.value)}
+          className="input max-w-[200px]"
+          aria-label="Filter by script"
+        >
+          <option value="all">All scripts</option>
+          {BUILT_IN_CALLS.map((b) => <option key={b.id} value={b.id}>{b.en}</option>)}
+          {usedScripts.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
         {modelId && (
           <span className="text-xs text-slate-400 ml-auto">
             Model: <code className="font-mono text-slate-600">{modelId}</code>
@@ -547,11 +585,11 @@ export default function VoiceScreeningBoard({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {rankedItems.map(({ item, computed }) => {
+              {rankedItems.map(({ item, computed, average }) => {
                 const isSelected = item.session.id === selectedSessionId
                 const badge = STATUS_BADGE[item.session.status] ?? STATUS_BADGE.invited
                 const flagCount = item.latestEvaluation?.integrity_flags?.length ?? 0
-                const cvSide = item.cvScoreSideBySide
+                const cvSide = item.cvScoreSideBySide && !isJobCall(item)
                   ? activeRole === 'bpo_sales'
                     ? item.cvScoreSideBySide.sales
                     : item.cvScoreSideBySide.support
@@ -576,7 +614,7 @@ export default function VoiceScreeningBoard({
                             {item.candidate.first_name} {item.candidate.last_name}
                           </p>
                           <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                            <span>{item.session.role_track === 'bpo_sales' ? 'Sales' : 'Support'}</span>
+                            <span>{callName(item)}</span>
                             <span>·</span>
                             <span>{isPhoneCall(item) ? 'Phone call' : `${item.answers.length}/7 clips`}</span>
                             {flagCount > 0 && (
@@ -604,6 +642,11 @@ export default function VoiceScreeningBoard({
                               {VOICE_FIT_BUCKET_META[computed.bucket].label}
                             </span>
                           </div>
+                        </div>
+                      ) : average !== null ? (
+                        <div>
+                          <span className="font-bold text-slate-900">{average.toFixed(1)}</span>
+                          <p className="text-[10px] text-slate-500">of 4</p>
                         </div>
                       ) : (
                         <span className="text-slate-400">—</span>
@@ -668,7 +711,7 @@ export default function VoiceScreeningBoard({
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5">
                       {isPhoneCall(selectedItem)
-                        ? 'AI phone call ·'
+                        ? `AI phone call · ${callName(selectedItem)} ·`
                         : `Set: ${selectedItem.session.question_set_version} · Invited`}{' '}
                       {formatRelative(selectedItem.session.created_at)}
                       {selectedItem.evaluationRunCount > 1
@@ -722,6 +765,15 @@ export default function VoiceScreeningBoard({
 
                 {/* Score summary strip: Voice vs CV side-by-side (never added together) */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
+                  {selectedIsJob ? (
+                  <div className="rounded-lg bg-slate-50 p-3">
+                    <p className="text-[11px] uppercase tracking-wide text-slate-500">Average of answers</p>
+                    <p className="text-xl font-bold text-slate-900 mt-0.5">
+                      {selectedAverage !== null ? `${selectedAverage.toFixed(1)} / 4` : '—'}
+                    </p>
+                  </div>
+                  ) : (
+                  <>
                   <div className="rounded-lg bg-slate-50 p-3">
                     <p className="text-[11px] uppercase tracking-wide text-slate-500">
                       Voice ({VOICE_ROLE_RUBRICS[activeRole].shortLabel})
@@ -743,6 +795,8 @@ export default function VoiceScreeningBoard({
                         : 'No CV score'}
                     </p>
                   </div>
+                  </>
+                  )}
                   <div className="rounded-lg bg-slate-50 p-3">
                     <p className="text-[11px] uppercase tracking-wide text-slate-500">
                       HR Rating
@@ -753,6 +807,7 @@ export default function VoiceScreeningBoard({
                         : 'Unrated'}
                     </p>
                   </div>
+                  {!(selectedIsJob && !selectedItem.script?.english_matters) && (
                   <div className="rounded-lg bg-slate-50 p-3">
                     <p className="text-[11px] uppercase tracking-wide text-slate-500">
                       Speaking Rate
@@ -763,6 +818,7 @@ export default function VoiceScreeningBoard({
                         : '—'}
                     </p>
                   </div>
+                  )}
                 </div>
               </div>
 
@@ -863,7 +919,34 @@ export default function VoiceScreeningBoard({
               )}
 
               {/* 8 Criteria Scores + Clickable Timestamp Evidence */}
-              {selectedEval?.outcome === 'scored' && selectedEval.criterion_scores && (
+              {selectedIsJob && selectedEval?.outcome === 'scored' && (
+                <div className="card p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold text-slate-900 text-sm">Questions and answers</h3>
+                    <span className="text-xs text-slate-400">
+                      {selectedEval.model_id} · {formatDate(selectedEval.created_at)}
+                    </span>
+                  </div>
+                  {selectedEval.summary && (
+                    <p className="text-sm text-slate-700 bg-slate-50 rounded-lg p-3">{selectedEval.summary}</p>
+                  )}
+                  <QuestionResults
+                    results={selectedEval.question_results ?? []}
+                    questions={selectedItem.script?.questions ?? []}
+                    onPlay={(at) => void playTaskAtTimestamp(selectedItem.answers, 'phone_call', at)}
+                  />
+                  {selectedEval.criterion_scores && (
+                    <p className="border-t border-slate-100 pt-3 text-sm text-slate-700">
+                      <span className="font-medium">Spoken English, not part of the average:</span>{' '}
+                      {VOICE_CRITERIA.filter((c) => selectedEval.criterion_scores?.[c.key] !== undefined)
+                        .map((c) => `${c.shortLabel} ${selectedEval.criterion_scores?.[c.key]} of 100`)
+                        .join(', ')}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {!selectedIsJob && selectedEval?.outcome === 'scored' && selectedEval.criterion_scores && (
                 <div className="card p-5 space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="font-semibold text-slate-900 text-sm">
@@ -1061,7 +1144,7 @@ export default function VoiceScreeningBoard({
                   <h3 className="font-semibold text-slate-900 text-sm">
                     HR Review & Calibration Rating
                   </h3>
-                  <button
+                  {!selectedIsJob && <button
                     type="button"
                     onClick={() => setShowCalibrationInputs((v) => !v)}
                     className="text-xs text-brand-600 hover:underline"
@@ -1069,7 +1152,7 @@ export default function VoiceScreeningBoard({
                     {showCalibrationInputs
                       ? 'Hide per-criterion calibration'
                       : 'Score individual criteria (calibration)'}
-                  </button>
+                  </button>}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1103,7 +1186,7 @@ export default function VoiceScreeningBoard({
                   </div>
                 </div>
 
-                {showCalibrationInputs && (
+                {showCalibrationInputs && !selectedIsJob && (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100">
                     {VOICE_CRITERIA.map((c) => {
                       const val = hrCriterionDraft[c.key as VoiceCriterionKey]

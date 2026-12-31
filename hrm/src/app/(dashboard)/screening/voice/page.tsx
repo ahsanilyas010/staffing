@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { getVoiceEvaluatorConfig } from '@/lib/providers/voiceEvaluator'
 import { computeBestRoleRank, type CvCriterionScores } from '@/lib/screening/rubrics'
+import { loadUsedScripts } from '@/lib/calls/callScriptServer'
 import VoiceScreeningBoard, { type VoiceBoardItem } from '@/components/VoiceScreeningBoard'
 import LoadError from '@/components/LoadError'
 import type { PipelineStage } from '@/lib/supabase/types'
@@ -109,6 +110,12 @@ export default async function VoiceScreeningPage() {
     }
   }
 
+  const usedScripts = await loadUsedScripts(
+    supabase,
+    'screening_sessions',
+    sessions.filter((s) => s.role_track === 'general').map((s) => s.id as string)
+  )
+
   const answersBySession = new Map<string, ScreeningAnswerRow[]>()
   for (const ans of (allAnswers ?? []) as ScreeningAnswerRow[]) {
     const list = answersBySession.get(ans.session_id) ?? []
@@ -147,6 +154,7 @@ export default async function VoiceScreeningPage() {
       // A failed re-run must not hide the score from an earlier run.
       latestEvaluation: evList.find((e) => e.outcome === 'scored') ?? evList[0] ?? null,
       evaluationRunCount: evList.length,
+      script: usedScripts[raw.id] ?? null,
       cvScoreSideBySide: cvByCandidate.get(cand.id) ?? null,
     })
   }
