@@ -47,6 +47,8 @@ export default function CandidateProfile({
 }: Props) {
   const router  = useRouter()
   const [candidate, setCandidate] = useState(init)
+  // The server moves the stage too, when an offer is sent.
+  useEffect(() => setCandidate(init), [init])
   const [notes, setNotes]         = useState(initNotes)
   // The server adds notes too (Do Not Contact), so take the new list after a refresh.
   useEffect(() => setNotes(initNotes), [initNotes])
