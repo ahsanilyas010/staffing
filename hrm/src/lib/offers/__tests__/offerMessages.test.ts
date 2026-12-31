@@ -37,10 +37,12 @@ function setup() {
 }
 
 beforeEach(() => {
+  vi.stubEnv('VERCEL_ENV', 'production')
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2027-01-04T08:00:00Z')) // 1 PM in Pakistan
 })
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.useRealTimers()
 })
 
@@ -69,6 +71,15 @@ describe('private links in messages', () => {
     t.db.rows('offers')[0].status = 'declined'
     await t.fail()
     expect(t.providers.sendSms).not.toHaveBeenCalled()
+  })
+
+  it('are not replaced from staging', async () => {
+    const t = setup()
+    await t.send()
+    vi.stubEnv('VERCEL_ENV', 'preview')
+    await t.fail()
+    expect(t.providers.sendSms).not.toHaveBeenCalled()
+    expect(t.db.rows('offers')[0].token_hash).toBe(t.link.tokenHash)
   })
 
   it('stay out of the task for HR when no channel works', async () => {

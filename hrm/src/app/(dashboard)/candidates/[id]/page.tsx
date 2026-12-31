@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation'
+import { isLiveSite, NOT_LIVE_HR } from '@/lib/offers/liveSite'
 import { createClient } from '@/lib/supabase/server'
 import CandidateProfile from '@/components/CandidateProfile'
 import type { OfferRow } from '@/components/OfferPanel'
@@ -79,7 +80,7 @@ export default async function CandidatePage(props: { params: Promise<{ id: strin
   const { data: offers, error: offersErr } = canManageOffers
     ? await supabase
         .from('offers')
-        .select('id, job_title, employer_name, location, salary_pkr, start_date, probation_days, pdf_sha256, status, sent_at, expires_at')
+        .select('id, job_title, employer_name, location, salary_pkr, start_date, probation_days, pdf_path, pdf_sha256, status, sent_at, expires_at')
         .eq('candidate_id', params.id)
         .order('created_at', { ascending: false })
         .limit(1)
@@ -126,9 +127,9 @@ export default async function CandidatePage(props: { params: Promise<{ id: strin
       applications={(applications ?? []) as any}
       phoneCalls={(phoneCalls ?? []) as PhoneCallRow[]}
       callsNotReady={callsNotReady}
+      offer={canManageOffers ? { applicationId, row: (offers?.[0] ?? null) as OfferRow | null, notReady: offersNotReady, notLive: isLiveSite() ? null : NOT_LIVE_HR } : null}
       callScripts={callScripts}
       usedScripts={usedScripts}
-      offer={canManageOffers ? { applicationId, row: (offers?.[0] ?? null) as OfferRow | null, notReady: offersNotReady } : null}
       optOut={optOut}
       canWrite={hasHrLevel(hrUser?.role, 'write')}
       isAdmin={hasHrLevel(hrUser?.role, 'admin')}

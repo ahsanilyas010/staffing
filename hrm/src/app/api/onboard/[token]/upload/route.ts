@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
+import { isLiveSite, NOT_LIVE_CANDIDATE } from '@/lib/offers/liveSite'
 import { linkHash } from '@/lib/offers/links'
 import { isPrintable } from '@/lib/offers/offerForm'
 import { itemKind } from '@/lib/offers/onboardingItems'
@@ -71,6 +72,7 @@ async function readSubmission(request: NextRequest): Promise<Submission | Refusa
 }
 
 export async function POST(request: NextRequest, props: { params: Promise<{ token: string }> }) {
+  if (!isLiveSite()) return refuse(403, NOT_LIVE_CANDIDATE)
   const { token } = await props.params
   const hash = linkHash(token)
   if (!hash) return refuse(404, INVALID_LINK)

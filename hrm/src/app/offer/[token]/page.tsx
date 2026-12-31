@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import InvalidLink from '@/components/InvalidLink'
 import OfferResponse from '@/components/OfferResponse'
+import { isLiveSite } from '@/lib/offers/liveSite'
 import { formatPkr } from '@/lib/offers/offerForm'
 import { loadOfferByToken } from '@/lib/offers/offerServer'
 import { createServiceClient } from '@/lib/supabase/service'
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 // Only reads. Nothing changes until the candidate presses a button.
 export default async function OfferPage(props: { params: Promise<{ token: string }> }) {
   const { token } = await props.params
-  const offer = await loadOfferByToken(createServiceClient(), token)
+  const offer = isLiveSite() ? await loadOfferByToken(createServiceClient(), token) : null
   return (
     <main className="min-h-screen bg-slate-50 py-8 px-4">
       <div className="max-w-xl mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8">

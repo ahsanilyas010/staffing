@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { requireHrAccess } from '@/lib/auth/guards'
+import { isLiveSite, NOT_LIVE_HR } from '@/lib/offers/liveSite'
 import { currentStatus, isPrintable, OfferFormSchema, type OfferStatus } from '@/lib/offers/offerForm'
 import { OFFERS_NOT_SET_UP, refuse, removeFiles } from '@/lib/offers/offerServer'
 import { renderOfferLetterPdf } from '@/lib/pdf/offerLetter'
@@ -13,6 +14,7 @@ import { isMissingTable } from '@/lib/supabase/missingTable'
 export async function POST(request: NextRequest) {
   const access = await requireHrAccess('offers')
   if (!access.ok) return access.response
+  if (!isLiveSite()) return refuse(403, NOT_LIVE_HR)
 
   const parsed = OfferFormSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) return refuse(400, parsed.error.issues[0]?.message ?? 'Please check the form.')

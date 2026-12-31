@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireHrAccess } from '@/lib/auth/guards'
+import { isLiveSite, NOT_LIVE_HR } from '@/lib/offers/liveSite'
 import { refuse } from '@/lib/offers/offerServer'
 import { createServiceClient } from '@/lib/supabase/service'
 import { isUuid } from '@/lib/uploads'
@@ -18,6 +19,7 @@ const ReviewSchema = z.discriminatedUnion('decision', [
 export async function POST(request: NextRequest, props: { params: Promise<{ id: string }> }) {
   const access = await requireHrAccess('offers')
   if (!access.ok) return access.response
+  if (!isLiveSite()) return refuse(403, NOT_LIVE_HR)
   const { id } = await props.params
   const parsed = ReviewSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) return refuse(400, parsed.error.issues[0]?.message ?? 'Invalid request')

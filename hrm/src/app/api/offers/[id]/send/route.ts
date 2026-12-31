@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { requireHrAccess } from '@/lib/auth/guards'
 import { addCandidateNote } from '@/lib/candidateNotes'
+import { isLiveSite, NOT_LIVE_HR } from '@/lib/offers/liveSite'
 import { createPrivateLink, OFFER_LINK_MS } from '@/lib/offers/links'
 import { todayInPakistan } from '@/lib/offers/offerForm'
 import { NO_STORE, refuse, sendOfferMessage } from '@/lib/offers/offerServer'
@@ -18,6 +19,7 @@ const SendSchema = z.object({ pdfSha256: z.string().regex(/^[0-9a-f]{64}$/) })
 export async function POST(request: NextRequest, props: { params: Promise<{ id: string }> }) {
   const access = await requireHrAccess('offers')
   if (!access.ok) return access.response
+  if (!isLiveSite()) return refuse(403, NOT_LIVE_HR)
   const { id } = await props.params
   const parsed = SendSchema.safeParse(await request.json().catch(() => null))
   if (!isUuid(id) || !parsed.success) return refuse(400, 'Invalid request')

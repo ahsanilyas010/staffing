@@ -12,6 +12,6 @@ export async function GET(_request: NextRequest, props: { params: Promise<{ id: 
 
   const supabase = createServiceClient()
   const { data: offer } = await supabase.from('offers').select('id, pdf_path').eq('id', id).maybeSingle()
-  if (!offer) return refuse(404, 'Offer not found')
+  if (!offer?.pdf_path) return refuse(404, 'This letter does not exist any more')
   return openFileForHr(supabase, { bucket: 'offers', path: offer.pdf_path, offerId: offer.id, userId: access.user.id })
 }

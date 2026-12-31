@@ -5,6 +5,7 @@
 import { randomBytes } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { appUrl } from '@/lib/appUrl'
+import { isLiveSite } from '@/lib/offers/liveSite'
 import { hashSessionToken } from '@/lib/screening/audioSniff'
 
 const HOUR_MS = 60 * 60 * 1000
@@ -64,7 +65,7 @@ export async function renewOfferLink(
   message: OfferMessage,
   applicationId: string | null
 ): Promise<string | null> {
-  if (!applicationId) return null
+  if (!applicationId || !isLiveSite()) return null
   const now = Date.now()
   const { data: offer } = await serviceSupabase
     .from('offers')
