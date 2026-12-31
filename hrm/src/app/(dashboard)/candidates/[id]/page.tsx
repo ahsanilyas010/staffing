@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import CandidateProfile from '@/components/CandidateProfile'
+import type { OfferRow } from '@/components/OfferPanel'
 import { hasHrLevel } from '@/lib/auth/guards'
 import { PHONE_CALL_COLUMNS, type PhoneCallRow } from '@/lib/calls/phoneCalls'
 import { checkCandidateOptOut } from '@/lib/outreach/optOut'
@@ -71,6 +72,23 @@ export default async function CandidatePage(props: { params: Promise<{ id: strin
     email: candidate.email,
   })
 
+  // Salaries are for admins and recruiters only.
+  const canManageOffers = hasHrLevel(hrUser?.role, 'offers')
+  const applicationId = applications?.[0]?.id ?? null
+  const { data: offers, error: offersErr } = canManageOffers
+    ? await supabase
+        .from('offers')
+        .select('id, job_title, employer_name, location, salary_pkr, start_date, probation_days, pdf_sha256, status, sent_at, expires_at')
+        .eq('candidate_id', params.id)
+        .order('created_at', { ascending: false })
+        .limit(1)
+    : { data: null, error: null }
+  const offersNotReady = isMissingTable(offersErr)
+    ? 'Offers are not set up yet: database migration 018 has to be applied first.'
+    : offersErr
+      ? 'Could not load the offer. Please reload the page.'
+      : null
+
   const missingSettings = missingPhoneCallSettings()
   const callsNotReady = isMissingTable(phoneCallsErr)
     ? 'AI calls are not switched on yet: database migration 016 has to be applied first.'
@@ -97,6 +115,7 @@ export default async function CandidatePage(props: { params: Promise<{ id: strin
       applications={(applications ?? []) as any}
       phoneCalls={(phoneCalls ?? []) as PhoneCallRow[]}
       callsNotReady={callsNotReady}
+      offer={canManageOffers ? { applicationId, row: (offers?.[0] ?? null) as OfferRow | null, notReady: offersNotReady } : null}
       optOut={optOut}
       canWrite={hasHrLevel(hrUser?.role, 'write')}
       isAdmin={hasHrLevel(hrUser?.role, 'admin')}

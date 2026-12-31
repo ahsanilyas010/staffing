@@ -37,6 +37,7 @@ and 015 as run on 2026-12-22 from the same computer, after a backup in
 | `migrations/015_companies_and_outreach.sql` | Applied 2026-12-22 | Build plan Step 5. Creates its own 5 tables only (`companies` seeded with Assorted Staffing, `candidate_opt_outs` backfilled from Do Not Contact tags, `outreach_messages`, `hr_outreach_tasks`, and split-currency idempotent `usage_events`). Does not alter `011` or `014` (Step 6a adds `company_id` to all pre-015 tables together). Depends only on 001–008 + 010. Checked after with `checks/006_verify_015.sql`: 1 company, 0 opt-outs (no candidate had the Do Not Contact tag), the other tables empty, the tag trigger enabled. All 18 tables that existed before are unchanged by row count and content hash. |
 | `migrations/016_interviews_and_phone_calls.sql` | **Not applied** | Rest of build plan Step 5. Adds `interview_slots`, `interview_bookings`, `phone_calls` and `book_interview_slot()`, two `reminded_at`/task-key changes on the Step 4 tables, and takes the unused UPDATE privilege away (see "Known differences"). Needs 014 and 015, not 009. Changes no existing row. See "Applying 016". |
 | `migrations/017_auto_calls.sql` | **Not applied** | Automatic AI screening calls, off by default. Adds three columns to `companies`, the table `auto_call_requests`, three columns and a unique index to `phone_calls`, and the functions `reserve_phone_call()` and `claim_auto_call_requests()`. Needs 010, 015 and 016, not 009. The only existing rows it changes are in `phone_calls`: it fills in the dialled number. See "Applying 017". |
+| `migrations/018_offers_onboarding.sql` | **Not applied** | Offers and onboarding. Adds the tables `offers`, `onboarding_cases`, `onboarding_items`, `employees` and `hr_file_opens`, the private buckets `offers` and `onboarding`, and the functions `can_manage_offers()`, `respond_to_offer()`, `withdraw_offer()`, `submit_onboarding_item()`, `review_onboarding_item()` and `confirm_hire()`. Needs 001 to 008 and 010, not 009, 016 or 017. Changes no existing row. See "Applying 018". |
 | `drafts/*.sql` | Not applied | Not migrations. See `drafts/README.md`. |
 
 When you apply a file, change its row to `Applied YYYY-MM-DD` and commit that.
@@ -331,6 +332,44 @@ folder (production is 17), run twice, with made-up rows:
 `tests/017_auto_calls.sh` covers the locks, the limits, retries and who can read
 or write what. That script writes rows, so it only accepts a local database
 without candidates. Not tested on a copy of production.
+
+## Applying 018
+
+1. Back up, and rehearse on a copy.
+2. Run `migrations/018_offers_onboarding.sql`, then `checks/009_verify_018.sql`.
+   Every row of the check must say `true`. The check only reads.
+3. Reload the HRM as an admin. **Offers** and **Onboarding** are now in the
+   sidebar, and a candidate's page has an Offer section.
+
+The app works with and without 018, so the order of deploy and SQL does not
+matter. Without it those pages say that they are not set up yet.
+
+Do not run `drafts/phase4_offers_onboarding.sql`, before or after. It makes
+tables with the same names in another shape.
+
+Good to know:
+
+- Staging and previews use the live database and keys. Once 018 is applied, an
+  offer sent from staging is a real offer to a real person.
+- Only admins and recruiters can read offers, onboarding files and employees.
+  Hiring managers and viewers cannot. Nobody can write with a login: the app's
+  routes check the person and then write on the server.
+- Links are never stored or logged, only a hash. An offer link works for 72
+  hours, an onboarding link for 14 days.
+- `hr_file_opens` records who opened which letter or document.
+- Nothing deletes old offers or documents. How long to keep the papers of
+  people who decline or leave still has to be decided.
+
+To undo it, first deploy an app version without offers. Then delete the files
+in the two buckets, the buckets, the five tables and the six functions. After
+real use this destroys signed letters, so take a backup first.
+
+It was tested on a local PostgreSQL 16 database built from the files in this
+folder (production is 17), run twice, with made-up rows, with and without 016
+and 017: `tests/018_offers_onboarding.sh` covers the locks, two answers at the
+same moment, hiring, and who can read or write what. That script writes rows, so
+it only accepts a local database without candidates. Not tested on a copy of
+production or with real file storage.
 
 ## Before 009
 

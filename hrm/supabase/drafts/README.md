@@ -10,11 +10,11 @@ tables do not work in production until the tables exist.
 | File | Creates | App features that need it |
 |---|---|---|
 | `phase3_scheduling.sql` | `interview_slots`, booking trigger, 14 days of slots | Self-scheduling links, front-desk check-in, Interview Slots page |
-| `phase4_offers_onboarding.sql` | `offers`, `onboarding_items`, `employees` | Offer letters, onboarding uploads, employee records |
+| `phase4_offers_onboarding.sql` | Replaced by `migrations/018_offers_onboarding.sql`. **Never run it.** | None |
 | `phase5_staff_augmentation.sql` | `timesheets` and its client policies (its `clients`, `requisitions`, `requisition_candidates` and `placements` were replaced by `migrations/012_clients.sql`, its `client_users` by `migrations/013_client_logins.sql`) | Timesheets |
 | `phase5_bench_search.sql` | `candidate_embeddings`, `match_candidates()` | Bench search, requisition matching |
 
-All four need `migrations/009_phase1_hiring_foundation.sql` first.
+The other three need `migrations/009_phase1_hiring_foundation.sql` first.
 
 **Do not run `phase5_staff_augmentation.sql` as it stands, before or after
 012 or 013.** Its four HR tables have a different shape from the ones 012 creates
@@ -70,12 +70,9 @@ the phase 5 draft as different logins:
   client sees only its first client's data, because the policies use
   `client_id_for_current_user()`. Give each client contact one login per
   client until that is changed.
-- `phase4_offers_onboarding.sql` needs two private storage buckets, `offers`
-  and `onboarding`, which no file creates.
 - `phase3_scheduling.sql` seeds 14 days of slots once. Nothing tops them up.
-- The public pages that work by a link (offer, onboarding, timesheet,
-  schedule) are reached without a login. Their API routes need their own
-  review before these tables go live.
+- The public timesheet page works by a link and is reached without a login. Its
+  API route needs its own review before that table goes live.
 
 ## Turning a draft into a migration
 

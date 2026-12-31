@@ -4,16 +4,18 @@ import { createClient } from '@/lib/supabase/server'
 
 export type HrRole = 'admin' | 'recruiter' | 'hiring_manager' | 'viewer'
 
-// The same three levels the database uses in its policies:
+// The same levels the database uses in its policies:
 //   read  = is_hr_user()   (any HR role, viewers included)
 //   write = hr_can_write() (admin, recruiter, hiring_manager)
 //   admin = is_hr_admin()
-export type HrLevel = 'read' | 'write' | 'admin'
+//   offers = can_manage_offers() (admin, recruiter): salaries and documents
+export type HrLevel = 'read' | 'write' | 'admin' | 'offers'
 
 const ALLOWED: Record<HrLevel, readonly HrRole[]> = {
   read: ['admin', 'recruiter', 'hiring_manager', 'viewer'],
   write: ['admin', 'recruiter', 'hiring_manager'],
   admin: ['admin'],
+  offers: ['admin', 'recruiter'],
 }
 
 export function hasHrLevel(role: string | null | undefined, level: HrLevel): boolean {

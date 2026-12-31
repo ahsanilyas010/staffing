@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
   LayoutDashboard, Users, BarChart3, LogOut,
-  ClipboardCheck, Building2, HandCoins, Sparkles, AudioLines, CalendarDays, Send
+  ClipboardCheck, Building2, HandCoins, Sparkles, AudioLines, CalendarDays, Send, FileSignature, UserCheck
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { cn, initials } from '@/lib/utils'
@@ -11,14 +11,15 @@ import type { HrUser } from '@/lib/supabase/types'
 
 // Only show pages backed by live / approved modules.
 // Hidden until their migrations go live (pages remain in the codebase):
-//   /jobs (009), /offers, /onboarding (phase4),
-//   /bench, /timesheets (phase5 drafts).
+//   /jobs (009), /bench, /timesheets (phase5 drafts).
 const nav = [
   { href: '/pipeline',        label: 'Pipeline',            icon: LayoutDashboard },
   { href: '/candidates',      label: 'Candidates',          icon: Users },
   { href: '/screening/cvs',   label: 'CV Ranking',          icon: Sparkles },
   { href: '/screening/voice', label: 'Voice Screening',     icon: AudioLines },
   { href: '/interviews',      label: 'Interviews',          icon: CalendarDays },
+  { href: '/offers',          label: 'Offers',              icon: FileSignature, offersOnly: true },
+  { href: '/onboarding',      label: 'Onboarding',          icon: UserCheck, offersOnly: true },
   { href: '/outreach',        label: 'Outreach & Billing',  icon: Send },
   { href: '/requirements',    label: 'Client Requirements', icon: Building2 },
   { href: '/clients',       label: 'Clients',             icon: Building2 },
@@ -30,9 +31,12 @@ const nav = [
 export default function Sidebar({
   user,
   badges = {},
+  showOffers = false,
 }: {
   user: HrUser | null
   badges?: Record<string, number>
+  /** Admins and recruiters, once migration 018 is applied. */
+  showOffers?: boolean
 }) {
   const pathname = usePathname()
   const router   = useRouter()
@@ -53,7 +57,7 @@ export default function Sidebar({
 
       {/* Navigation */}
       <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-0.5">
-        {nav.map(({ href, label, icon: Icon }) => (
+        {nav.filter((item) => showOffers || !item.offersOnly).map(({ href, label, icon: Icon }) => (
           <Link
             key={href}
             href={href}

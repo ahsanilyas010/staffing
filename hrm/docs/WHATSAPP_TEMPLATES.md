@@ -24,10 +24,17 @@ HR), so nothing is lost.
 | `interview_reminder` | `TWILIO_WA_TEMPLATE_INTERVIEW_REMINDER` | Before the interview (once) |
 | `interview_cancelled` | `TWILIO_WA_TEMPLATE_INTERVIEW_CANCELLED` | HR cancelled the interview |
 | `auto_call_confirm` | `TWILIO_WA_TEMPLATE_AUTO_CALL_CONFIRM` | Someone applied on the website and automatic calls are on (once) |
+| `offer_sent` | `TWILIO_WA_TEMPLATE_OFFER_SENT` | HR sends an offer, or sends it again with a new link |
+| `onboarding_invite` | `TWILIO_WA_TEMPLATE_ONBOARDING_INVITE` | The candidate accepted the offer, or HR sends a new link |
+| `onboarding_returned` | `TWILIO_WA_TEMPLATE_ONBOARDING_RETURNED` | HR returned a document and sends a new link |
 
 `auto_call_confirm` is different: its link proves that the phone number belongs
 to the applicant. Without an approved template it goes by SMS only, never by
 email or as a task for HR.
+
+The three offer messages hold only a private link: no salary, job or document.
+The link is not kept in the message log or in a task for HR. If no channel
+works, HR copies it from the screen or makes a new one.
 
 ## Texts
 
@@ -77,6 +84,24 @@ template may not start or end with a placeholder.
 > sales or customer support job, you can take a short AI phone screening. It
 > takes about four minutes. Open this link to agree and start: {{2}} To stop
 > these messages, open {{opt_out_url}} at any time.
+
+**offer_sent**
+
+> Hi {{1}}, you have a job offer from Assorted Staffing. Please read it and
+> answer within 72 hours: {{2}} This link is private, please do not share it. To
+> stop these messages, open {{opt_out_url}} at any time.
+
+**onboarding_invite**
+
+> Hi {{1}}, please send Assorted Staffing your joining documents through this
+> private link within 14 days: {{2}} Please do not share the link. To stop these
+> messages, open {{opt_out_url}} at any time.
+
+**onboarding_returned**
+
+> Hi {{1}}, some of your joining documents for Assorted Staffing need to be sent
+> again. Please open your new private link to see which ones: {{2}} Your earlier
+> link no longer works. To stop these messages, open {{opt_out_url}} at any time.
 
 Not tested with a real WhatsApp sender yet, because no Twilio account is
 connected. Sources: Twilio's

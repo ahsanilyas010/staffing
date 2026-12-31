@@ -56,7 +56,7 @@ staffing/
     │   │   ├── schedule/[token]/       ← public self-schedule (token = application id)
     │   │   ├── checkin/                ← kiosk check-in
     │   │   ├── offer/[token]/          ← public offer accept/decline
-    │   │   ├── onboard/[token]/        ← public onboarding portal (token = application id)
+    │   │   ├── onboard/[token]/        ← public onboarding portal (random private link, 14 days)
     │   │   ├── timesheet/[token]/      ← public worker timesheet submission
     │   │   ├── client/[slug]/          ← client portal (auth-gated, separate from HR)
     │   │   ├── (dashboard)/            ← HR dashboard: pipeline, candidates, jobs,
@@ -108,8 +108,8 @@ Candidate self-schedules (/schedule/[application_id]) → interview_slots booked
     │  reminders queued, kiosk check-in, no-show sweep (auto-reschedule/reject)
     ▼
 HR sends offer → PDF generated → /offer/[token] → candidate accepts
-    │  → onboarding_items seeded → /onboard/[application_id] → e-sign + uploads
-    │  → all required items done → employees row created, stage → Hired/Placed
+    │  → onboarding_items created → /onboard/[token] → e-sign + uploads → HR approves
+    │  → HR presses Confirm hire → employees row created, stage → Hired
     ▼
 Good-but-unplaced candidates → candidates.bench = true, embedding computed
     │  Staff-aug: client requisition → semantic match_candidates() RPC → submit shortlist
@@ -126,7 +126,7 @@ All tables RLS-enabled via `is_hr_user()` / `hr_can_write()` / `is_hr_admin()` /
 
 **Phase 3 scheduling:** `interview_slots`
 
-**Phase 4 offers/onboarding:** `offers`, `onboarding_items`, `employees`
+**Phase 4 offers/onboarding:** `offers`, `onboarding_cases`, `onboarding_items`, `employees`, `hr_file_opens` (migration 018, see `hrm/supabase/MIGRATIONS.md`)
 
 **Phase 5 staff augmentation:** `clients`, `client_users`, `requisitions`, `placements`, `timesheets`, `client_requirements` (lead intake), `requisition_candidates` (submitted-to-client shortlist tracking), `client_candidate_view` (privacy-safe view: no phone/email for clients)
 
@@ -217,7 +217,7 @@ Two separate auth flows, same Supabase Auth backend:
 001 to 007 are applied (checked 2026-12-05). What to apply next, and the rules for doing it, are in `hrm/supabase/MIGRATIONS.md`. Do not work down the folder by number.
 
 ### 2. Create Storage Buckets
-Supabase → Storage → create **private** buckets: `offers`, `onboarding` (in addition to the existing `cvs` bucket).
+Migration 018 creates the **private** buckets `offers` and `onboarding`. Do not make them by hand.
 
 ### 3. Create HR Admin User
 ```sql

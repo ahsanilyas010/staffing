@@ -10,6 +10,7 @@ import { createClient } from '@/lib/supabase/client'
 import { moveCandidateStage } from '@/lib/stages'
 import DoNotContactPanel from '@/components/DoNotContactPanel'
 import InterviewInviteButton from '@/components/InterviewInviteButton'
+import OfferPanel, { type OfferRow } from '@/components/OfferPanel'
 import PhoneCallPanel from '@/components/PhoneCallPanel'
 import VoiceInviteButton from '@/components/VoiceInviteButton'
 import type { PhoneCallRow } from '@/lib/calls/phoneCalls'
@@ -33,6 +34,8 @@ interface Props {
   applications: ApplicationOption[]
   phoneCalls: PhoneCallRow[]
   callsNotReady: string | null
+  /** Null for roles that may not see salaries. */
+  offer: { applicationId: string | null; row: OfferRow | null; notReady: string | null } | null
   optOut: OptOutCheckResult
   canWrite: boolean
   isAdmin: boolean
@@ -40,10 +43,12 @@ interface Props {
 
 export default function CandidateProfile({
   candidate: init, stages, notes: initNotes, cvUrl, applications, phoneCalls, callsNotReady,
-  optOut, canWrite, isAdmin,
+  offer, optOut, canWrite, isAdmin,
 }: Props) {
   const router  = useRouter()
   const [candidate, setCandidate] = useState(init)
+  // The server moves the stage too, when an offer is sent.
+  useEffect(() => setCandidate(init), [init])
   const [notes, setNotes]         = useState(initNotes)
   // The server adds notes too (Do Not Contact), so take the new list after a refresh.
   useEffect(() => setNotes(initNotes), [initNotes])
@@ -244,6 +249,15 @@ export default function CandidateProfile({
           phone={candidate.phone}
           calls={phoneCalls}
           notReady={callsNotReady}
+        />
+      )}
+
+      {offer && (
+        <OfferPanel
+          applicationId={offer.applicationId}
+          suggestedTitle={applications[0]?.jobs?.title ?? candidate.preferred_role ?? ''}
+          offer={offer.row}
+          notReady={offer.notReady}
         />
       )}
 
